@@ -7,11 +7,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,9 +21,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import io.printme.app.ui.HomeScreen
+import io.printme.app.ui.IdCardScreen
+import io.printme.app.ui.MaintenanceScreen
 import io.printme.app.ui.PreviewScreen
 import io.printme.app.ui.UpdateDialog
 import io.printme.app.ui.theme.PrintMeTheme
+import io.printme.canonbjl.MaintenanceProtocol
 
 class MainActivity : ComponentActivity() {
 
@@ -34,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             PrintMeTheme {
+                val currentScreen by viewModel.currentScreen.collectAsState()
                 val printers by viewModel.printers.collectAsState()
                 val jobState by viewModel.jobState.collectAsState()
                 val selectedSource by viewModel.selectedSource.collectAsState()
@@ -44,8 +50,18 @@ class MainActivity : ComponentActivity() {
                 val totalPages by viewModel.totalPages.collectAsState()
                 val githubRepo by viewModel.githubRepo.collectAsState()
                 val updateUi by viewModel.updateUi.collectAsState()
+                val availableUpdateBadge by viewModel.availableUpdateBadge.collectAsState()
+                val autoCheckUpdates by viewModel.autoCheckUpdates.collectAsState()
+                val isBatteryUnrestricted by viewModel.isBatteryUnrestricted.collectAsState()
+                val maintenanceHistory by viewModel.maintenanceHistory.collectAsState()
+                val printHistory by viewModel.printHistory.collectAsState()
+                val deepCleanRestRemainingSec by viewModel.deepCleanRestRemainingSec.collectAsState()
+                val protocolOverrides by viewModel.protocolOverrides.collectAsState()
+                val idCardFrontUri by viewModel.idCardFrontUri.collectAsState()
+                val idCardBackUri by viewModel.idCardBackUri.collectAsState()
 
                 var showUpdateDialog by remember { mutableStateOf(false) }
+                var pendingActionAfterNotif by remember { mutableStateOf<(() -> Unit)?>(null) }
 
                 val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) viewModel.selectPdfUri(uri)
@@ -56,23 +72,36 @@ class MainActivity : ComponentActivity() {
                 val notifPermissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission(),
                 ) {
-                    viewModel.startPrint()
+                    pendingActionAfterNotif?.invoke()
+                    pendingActionAfterNotif = null
                 }
 
-                val triggerPrint: () -> Unit = {
+                val runWithNotifPermission: (() -> Unit) -> Unit = { action ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     ) {
+                        pendingActionAfterNotif = action
                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        viewModel.startPrint()
+                        action()
                     }
+                }
+
+                val triggerPrint: () -> Unit = {
+                    runWithNotifPermission { viewModel.startPrint() }
+                }
+
+                BackHandler(enabled = currentScreen != AppScreen.HOME) {
+                    viewModel.navigateHome()
                 }
 
                 if (showUpdateDialog) {
                     UpdateDialog(
                         initialRepo = githubRepo,
                         uiState = updateUi,
+                        availableBadge = availableUpdateBadge,
+                        autoCheckUpdates = autoCheckUpdates,
+                        onToggleAutoCheck = viewModel::setAutoCheckUpdates,
                         onCheck = viewModel::checkForUpdate,
                         onInstall = viewModel::downloadAndInstallUpdate,
                         onOpenInstallPermission = viewModel::openInstallUnknownSources,
@@ -83,39 +112,96 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                val activeSource = selectedSource
-                if (activeSource == null) {
-                    HomeScreen(
-                        printers = printers,
-                        jobState = jobState,
-                        onRefreshUsb = viewModel::refreshPrinters,
-                        onRequestUsbPermission = viewModel::requestUsbPermission,
-                        onSelectProfileOverride = viewModel::setProfileOverride,
-                        onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
-                        onPickImage = { imagePicker.launch(arrayOf("image/*")) },
-                        onOpenTestPage = viewModel::selectTestPage,
-                        onOpenPrintSettings = viewModel::openAndroidPrintSettings,
-                        onOpenUpdateDialog = { showUpdateDialog = true },
-                        onCancelPrint = viewModel::cancelPrint,
-                        onDismissJobBanner = viewModel::clearJobBanner,
-                    )
-                } else {
-                    PreviewScreen(
-                        source = activeSource,
-                        options = options,
-                        previewBitmap = previewBitmap,
-                        previewLoading = previewLoading,
-                        pageIndex = previewPageIndex,
-                        totalPages = totalPages,
-                        printers = printers,
-                        jobState = jobState,
-                        onBack = viewModel::closePreview,
-                        onPageChange = viewModel::setPreviewPage,
-                        onUpdateOptions = viewModel::updateOptions,
-                        onPrint = triggerPrint,
-                        onCancelPrint = viewModel::cancelPrint,
-                        onDismissBanner = viewModel::clearJobBanner,
-                    )
+                when (currentScreen) {
+                    AppScreen.PREVIEW -> {
+                        val activeSource = selectedSource
+                        if (activeSource != null) {
+                            PreviewScreen(
+                                source = activeSource,
+                                options = options,
+                                previewBitmap = previewBitmap,
+                                previewLoading = previewLoading,
+                                pageIndex = previewPageIndex,
+                                totalPages = totalPages,
+                                printers = printers,
+                                jobState = jobState,
+                                onBack = viewModel::closePreview,
+                                onPageChange = viewModel::setPreviewPage,
+                                onUpdateOptions = viewModel::updateOptions,
+                                onPrint = triggerPrint,
+                                onCancelPrint = viewModel::cancelPrint,
+                                onClearQueue = viewModel::clearPrintQueue,
+                                onDismissBanner = viewModel::clearJobBanner,
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                viewModel.navigateHome()
+                            }
+                        }
+                    }
+                    AppScreen.MAINTENANCE -> {
+                        val activePrinter = printers.firstOrNull()
+                        val selectedProtocol = if (activePrinter != null) {
+                            protocolOverrides[activePrinter.deviceKey] ?: viewModel.getMaintenanceProtocol(activePrinter)
+                        } else {
+                            MaintenanceProtocol.AUTO
+                        }
+                        MaintenanceScreen(
+                            printers = printers,
+                            jobState = jobState,
+                            selectedProtocol = selectedProtocol,
+                            quietModeEnabled = options.quietMode,
+                            deepCleanRestRemainingSec = deepCleanRestRemainingSec,
+                            deepCleanCount24h = viewModel.deepCleanCount24h(),
+                            maintenanceHistory = maintenanceHistory,
+                            onBack = viewModel::navigateHome,
+                            onRefreshUsb = viewModel::refreshPrinters,
+                            onSelectProtocol = viewModel::setMaintenanceProtocol,
+                            onRunMaintenance = { printer, action, inkGroup ->
+                                runWithNotifPermission {
+                                    viewModel.runMaintenance(printer, action, inkGroup)
+                                }
+                            },
+                            onCancelJob = viewModel::cancelPrint,
+                            onClearQueue = viewModel::clearPrintQueue,
+                            onDismissBanner = viewModel::clearJobBanner,
+                        )
+                    }
+                    AppScreen.ID_CARD -> {
+                        IdCardScreen(
+                            frontUri = idCardFrontUri,
+                            backUri = idCardBackUri,
+                            onFrontUriChange = viewModel::setIdCardFrontUri,
+                            onBackUriChange = viewModel::setIdCardBackUri,
+                            onOpenPreview = viewModel::openIdCardPreview,
+                            onBack = viewModel::navigateHome,
+                        )
+                    }
+                    AppScreen.HOME -> {
+                        HomeScreen(
+                            printers = printers,
+                            jobState = jobState,
+                            availableUpdateBadge = availableUpdateBadge,
+                            isBatteryUnrestricted = isBatteryUnrestricted,
+                            printHistory = printHistory,
+                            deepCleanRestRemainingSec = deepCleanRestRemainingSec,
+                            protocolOverrides = protocolOverrides,
+                            onRefreshUsb = viewModel::refreshPrinters,
+                            onRequestUsbPermission = viewModel::requestUsbPermission,
+                            onSelectProfileOverride = viewModel::setProfileOverride,
+                            onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+                            onPickImage = { imagePicker.launch(arrayOf("image/*")) },
+                            onOpenIdCard = viewModel::openIdCardScreen,
+                            onOpenMaintenance = viewModel::openMaintenanceScreen,
+                            onOpenTestPage = viewModel::selectTestPage,
+                            onOpenPrintSettings = viewModel::openAndroidPrintSettings,
+                            onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
+                            onOpenUpdateDialog = { showUpdateDialog = true },
+                            onCancelPrint = viewModel::cancelPrint,
+                            onClearQueue = viewModel::clearPrintQueue,
+                            onDismissJobBanner = viewModel::clearJobBanner,
+                        )
+                    }
                 }
             }
         }
@@ -130,5 +216,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshPrinters()
+        viewModel.refreshBatteryStatus()
+        viewModel.refreshHistories()
     }
 }

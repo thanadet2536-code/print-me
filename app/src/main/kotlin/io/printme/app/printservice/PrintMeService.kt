@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.print.PrintAttributes
 import android.print.PrintJobId
 import android.print.PrinterCapabilitiesInfo
@@ -18,10 +19,12 @@ import android.print.PrinterInfo
 import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
+import io.printme.app.prefs.PrintHistoryRecord
 import io.printme.app.prefs.PrintMePreferences
 import io.printme.app.render.DocumentPrintPipeline
 import io.printme.app.usb.CanonUsbTransport
 import io.printme.app.usb.JobCancelledException
+import io.printme.app.usb.UsbSessionLock
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
@@ -83,6 +86,7 @@ class PrintMeService : PrintService() {
         val (detected, _) = CanonUsbTransport.probePrinterInfo(this, device)
         val devKey = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { "noserial" }}"
         val profile = prefs.getProfileOverride(devKey) ?: detected.profile
+        val printerName = detected.modelName.ifBlank { profile.displayName }
 
         val attrs = printJob.info.attributes
         val paper = mapMediaSize(attrs.mediaSize)
@@ -106,67 +110,134 @@ class PrintMeService : PrintService() {
             printMode = printMode,
             copies = printJob.info.copies.coerceIn(1, 99),
             safeBottomMargin = safeMargin,
+            quietMode = prefs.getQuietMode(),
         )
+        val jobTitle = printJob.info.label?.takeIf { it.isNotBlank() } ?: "เอกสารจากระบบ Android"
 
         val cancelFlag = AtomicBoolean(false)
         cancelFlags[jobId] = cancelFlag
         printJob.start()
 
         serviceScope.launch {
-            var transport: CanonUsbTransport? = null
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PrintMe::SystemPrintServiceWakeLock").apply {
+                setReferenceCounted(false)
+            }
+            var lastTotalPages = 0
             try {
-                transport = CanonUsbTransport.open(this@PrintMeService, device)
-                transport.onStatus = { status ->
-                    if (status.isPaperOut || status.isCoverOpen || status.isPaperJam) {
-                        mainHandler.post {
-                            if (printJob.isStarted) {
-                                printJob.block(status.humanMessage)
-                            }
-                        }
-                    }
-                }
-                transport.startStatusReader()
-                transport.ensureListening()
-
-                val out = transport.outputStream { cancelFlag.get() }
-                pipeFd.use { fd ->
-                    DocumentPrintPipeline.streamPrintServicePipePdf(
-                        context = this@PrintMeService,
-                        pipeFd = fd,
-                        out = out,
-                        profile = profile,
-                        options = options,
-                        onSync = { stage -> transport.awaitSync(stage) },
-                        onProgress = { cur, total, _ ->
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                wakeLock.acquire(45 * 60 * 1000L)
+                UsbSessionLock.withSession {
+                    var transport: CanonUsbTransport? = null
+                    try {
+                        val openedTransport = CanonUsbTransport.open(this@PrintMeService, device)
+                        transport = openedTransport
+                        openedTransport.onStatus = { status ->
+                            if (status.isPaperOut || status.isCoverOpen || status.isPaperJam) {
                                 mainHandler.post {
-                                    if (total > 0 && printJob.isStarted) {
-                                        printJob.setProgress(cur.toFloat() / total.toFloat())
+                                    if (printJob.isStarted) {
+                                        printJob.block(status.humanMessage)
                                     }
                                 }
                             }
-                        },
-                        cancelled = { cancelFlag.get() },
-                    )
-                }
+                        }
+                        openedTransport.startStatusReader()
+                        openedTransport.ensureListening()
 
-                if (cancelFlag.get()) {
-                    transport.cancelOnPrinter()
-                    mainHandler.post { printJob.cancel() }
-                } else {
-                    mainHandler.post { printJob.complete() }
+                        val out = openedTransport.outputStream { cancelFlag.get() }
+                        pipeFd.use { fd ->
+                            DocumentPrintPipeline.streamPrintServicePipePdf(
+                                context = this@PrintMeService,
+                                pipeFd = fd,
+                                out = out,
+                                profile = profile,
+                                options = options,
+                                onSync = { stage -> openedTransport.awaitSync(stage) },
+                                onProgress = { cur, total, _ ->
+                                    if (total > 0) lastTotalPages = total
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                        mainHandler.post {
+                                            if (total > 0 && printJob.isStarted) {
+                                                printJob.setProgress(cur.toFloat() / total.toFloat())
+                                            }
+                                        }
+                                    }
+                                },
+                                cancelled = { cancelFlag.get() },
+                            )
+                        }
+
+                        val pagesInfo = if (lastTotalPages > 0) {
+                            "${paper.id.uppercase()} • $lastTotalPages แผ่น"
+                        } else {
+                            "${paper.id.uppercase()} • ${options.copies} ชุด"
+                        }
+
+                        if (cancelFlag.get()) {
+                            transport.cancelOnPrinter()
+                            prefs.recordPrintHistory(
+                                PrintHistoryRecord(
+                                    timestampMs = System.currentTimeMillis(),
+                                    title = jobTitle,
+                                    printerName = printerName,
+                                    pagesInfo = pagesInfo,
+                                    success = false,
+                                ),
+                            )
+                            mainHandler.post { printJob.cancel() }
+                        } else {
+                            prefs.recordPrintHistory(
+                                PrintHistoryRecord(
+                                    timestampMs = System.currentTimeMillis(),
+                                    title = jobTitle,
+                                    printerName = printerName,
+                                    pagesInfo = pagesInfo,
+                                    success = true,
+                                ),
+                            )
+                            mainHandler.post { printJob.complete() }
+                        }
+                    } catch (_: JobCancelledException) {
+                        transport?.cancelOnPrinter()
+                        prefs.recordPrintHistory(
+                            PrintHistoryRecord(
+                                timestampMs = System.currentTimeMillis(),
+                                title = jobTitle,
+                                printerName = printerName,
+                                pagesInfo = "${paper.id.uppercase()} • ${options.copies} ชุด",
+                                success = false,
+                            ),
+                        )
+                        mainHandler.post { printJob.cancel() }
+                    } catch (e: Exception) {
+                        val statusHint = transport?.lastStatus?.takeIf { it.isError }?.humanMessage
+                        val msg = statusHint ?: "พิมพ์ไม่สำเร็จ: ${e.message ?: e.javaClass.simpleName}"
+                        prefs.recordPrintHistory(
+                            PrintHistoryRecord(
+                                timestampMs = System.currentTimeMillis(),
+                                title = jobTitle,
+                                printerName = printerName,
+                                pagesInfo = "${paper.id.uppercase()} • ${options.copies} ชุด",
+                                success = false,
+                            ),
+                        )
+                        mainHandler.post { printJob.fail(msg) }
+                    } finally {
+                        try {
+                            transport?.close()
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
-            } catch (_: JobCancelledException) {
-                transport?.cancelOnPrinter()
-                mainHandler.post { printJob.cancel() }
-            } catch (e: Exception) {
-                val statusHint = transport?.lastStatus?.takeIf { it.isError }?.humanMessage
-                val msg = statusHint ?: "พิมพ์ไม่สำเร็จ: ${e.message ?: e.javaClass.simpleName}"
-                mainHandler.post { printJob.fail(msg) }
             } finally {
                 cancelFlags.remove(jobId)
                 try {
-                    transport?.close()
+                    pipeFd.close()
+                } catch (_: Exception) {
+                }
+                try {
+                    if (wakeLock.isHeld) {
+                        wakeLock.release()
+                    }
                 } catch (_: Exception) {
                 }
             }

@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import io.printme.canonbjl.VersionComparator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -19,12 +20,14 @@ import java.security.MessageDigest
 
 /**
  * GitHub Releases self-updater (github flavor only).
- * Checks https://api.github.com/repos/<owner>/<repo>/releases/latest, verifies optional .sha256,
+ * Checks https://api.github.com/repos/<owner>/<repo>/releases/latest (falling back to
+ * /releases?per_page=5 when /releases/latest returns 404), verifies optional .sha256 / SHA256SUMS.txt,
  * downloads the APK to cacheDir/updates/, and triggers Android package installation.
  */
 object AppUpdater {
     const val isSupported: Boolean = true
     private val REPO_PATTERN = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    private val SHA256_HEX_PATTERN = Regex("^[0-9a-fA-F]{64}$")
 
     suspend fun checkLatestRelease(
         ownerRepo: String,
@@ -35,44 +38,56 @@ object AppUpdater {
             return@withContext UpdateCheckResult.Error("กรุณากรอกชื่อ GitHub Repo ในรูปแบบ owner/repo (เช่น user/print-me)")
         }
 
-        val apiUrl = "https://api.github.com/repos/$repo/releases/latest"
-        var conn: HttpURLConnection? = null
         try {
-            conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15000
-                readTimeout = 15000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "PrintMe-Android-Updater")
-            }
-            val code = conn.responseCode
-            if (code == 404) {
-                return@withContext UpdateCheckResult.Error("ยังไม่พบ Release บน GitHub ($repo)")
-            }
-            if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Error("เชื่อมต่อ GitHub ไม่สำเร็จ (HTTP $code)")
+            val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
+            val (latestCode, latestBody) = httpGetText(latestUrl)
+
+            val json: JSONObject = when {
+                latestCode in 200..299 && !latestBody.isNullOrBlank() -> JSONObject(latestBody)
+                latestCode == 404 -> {
+                    val listUrl = "https://api.github.com/repos/$repo/releases?per_page=5"
+                    val (listCode, listBody) = httpGetText(listUrl)
+                    if (listCode == 404) {
+                        return@withContext UpdateCheckResult.Error("ยังไม่พบ Release บน GitHub ($repo)")
+                    }
+                    if (listCode !in 200..299 || listBody.isNullOrBlank()) {
+                        return@withContext UpdateCheckResult.Error("เชื่อมต่อ GitHub ไม่สำเร็จ (HTTP $listCode)")
+                    }
+                    findFirstReleaseWithApk(JSONArray(listBody))
+                        ?: return@withContext UpdateCheckResult.Error("ยังไม่พบ Release ที่มีไฟล์ .apk บน GitHub ($repo)")
+                }
+                else -> {
+                    return@withContext UpdateCheckResult.Error("เชื่อมต่อ GitHub ไม่สำเร็จ (HTTP $latestCode)")
+                }
             }
 
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
             val tagName = json.optString("tag_name").trim()
             val title = json.optString("name").ifBlank { tagName }
             val notes = json.optString("body").ifBlank { "ไม่มีรายละเอียดการอัปเดต" }
             val htmlUrl = json.optString("html_url")
+            val publishedAt = json.optString("published_at", "")
             val assets = json.optJSONArray("assets")
 
             var bestApkUrl: String? = null
             var bestApkName: String? = null
+            var bestApkSize: Long = 0L
             var fallbackApkUrl: String? = null
             var fallbackApkName: String? = null
+            var fallbackApkSize: Long = 0L
             val shaUrls = mutableMapOf<String, String>()
+            var sha256SumsUrl: String? = null
 
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     val name = asset.optString("name")
                     val dlUrl = asset.optString("browser_download_url")
+                    val size = asset.optLong("size", 0L)
                     when {
+                        name.equals("SHA256SUMS.txt", ignoreCase = true) ||
+                            name.equals("SHA256SUMS", ignoreCase = true) -> {
+                            sha256SumsUrl = dlUrl
+                        }
                         name.endsWith(".apk.sha256", ignoreCase = true) -> {
                             shaUrls[name.removeSuffix(".sha256")] = dlUrl
                         }
@@ -80,12 +95,15 @@ object AppUpdater {
                             if (name.contains("github", ignoreCase = true) && !name.contains("unsigned", ignoreCase = true)) {
                                 bestApkUrl = dlUrl
                                 bestApkName = name
+                                bestApkSize = size
                             } else if (name.contains("github", ignoreCase = true) && bestApkUrl == null) {
                                 bestApkUrl = dlUrl
                                 bestApkName = name
+                                bestApkSize = size
                             } else if (fallbackApkUrl == null) {
                                 fallbackApkUrl = dlUrl
                                 fallbackApkName = name
+                                fallbackApkSize = size
                             }
                         }
                     }
@@ -94,12 +112,13 @@ object AppUpdater {
 
             val chosenUrl = bestApkUrl ?: fallbackApkUrl
             val chosenName = bestApkName ?: fallbackApkName
+            val chosenSize = if (bestApkUrl != null) bestApkSize else fallbackApkSize
             if (chosenUrl == null || chosenName == null) {
                 return@withContext UpdateCheckResult.Error("พบ Release $tagName แต่ยังไม่มีไฟล์ .apk แนบอยู่")
             }
 
-            val shaUrl = shaUrls[chosenName]
-            val cleanCurrent = currentVersion.removeSuffix("-github").removeSuffix("-debug")
+            val shaUrl = shaUrls[chosenName] ?: sha256SumsUrl
+            val cleanCurrent = stripVersionSuffixes(currentVersion)
             if (VersionComparator.isNewer(tagName, cleanCurrent)) {
                 UpdateCheckResult.UpdateAvailable(
                     ReleaseInfo(
@@ -110,6 +129,8 @@ object AppUpdater {
                         apkName = chosenName,
                         sha256Url = shaUrl,
                         htmlUrl = htmlUrl,
+                        apkSizeBytes = chosenSize,
+                        publishedAt = publishedAt,
                     ),
                 )
             } else {
@@ -117,8 +138,6 @@ object AppUpdater {
             }
         } catch (e: Exception) {
             UpdateCheckResult.Error("เช็กอัปเดตไม่สำเร็จ: ${e.message ?: e.javaClass.simpleName}")
-        } finally {
-            conn?.disconnect()
         }
     }
 
@@ -146,7 +165,7 @@ object AppUpdater {
 
         try {
             val expectedSha = if (shaUrl != null) {
-                fetchExpectedSha256(shaUrl)
+                fetchExpectedSha256(shaUrl, safeFileName)
                     ?: return@withContext UpdateInstallResult.Error("ไม่สามารถโหลดค่าตรวจสอบ SHA-256 จาก GitHub ได้ ยกเลิกการติดตั้งเพื่อความปลอดภัย")
             } else {
                 null
@@ -189,7 +208,60 @@ object AppUpdater {
         }
     }
 
-    private fun fetchExpectedSha256(urlStr: String): String? {
+    private fun stripVersionSuffixes(version: String): String {
+        var cleaned = version.trim()
+        val suffixes = listOf("-debug", "-github", "-offline")
+        var changed = true
+        while (changed) {
+            changed = false
+            for (suffix in suffixes) {
+                if (cleaned.endsWith(suffix, ignoreCase = true)) {
+                    cleaned = cleaned.dropLast(suffix.length)
+                    changed = true
+                }
+            }
+        }
+        return cleaned
+    }
+
+    private fun httpGetText(urlStr: String): Pair<Int, String?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15000
+                readTimeout = 15000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "PrintMe-Android-Updater")
+            }
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                null
+            }
+            code to body
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun findFirstReleaseWithApk(releases: JSONArray): JSONObject? {
+        for (i in 0 until releases.length()) {
+            val rel = releases.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false)) continue
+            val assets = rel.optJSONArray("assets") ?: continue
+            for (j in 0 until assets.length()) {
+                val asset = assets.optJSONObject(j) ?: continue
+                if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
+                    return rel
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchExpectedSha256(urlStr: String, apkName: String): String? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -198,8 +270,8 @@ object AppUpdater {
                 setRequestProperty("User-Agent", "PrintMe-Android-Updater")
             }
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }.trim()
-                text.split(Regex("\\s+")).firstOrNull()?.takeIf { it.length == 64 }
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                parseExpectedSha256(text, apkName)
             } else {
                 null
             }
@@ -208,6 +280,28 @@ object AppUpdater {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    private fun parseExpectedSha256(text: String, apkName: String): String? {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return null
+        for (line in lines) {
+            val parts = line.split(Regex("\\s+"))
+            if (parts.size >= 2 && SHA256_HEX_PATTERN.matches(parts[0])) {
+                val fileToken = parts.drop(1).joinToString(" ").trimStart('*')
+                val baseName = fileToken.substringAfterLast('/')
+                if (baseName.equals(apkName, ignoreCase = true) || fileToken.equals(apkName, ignoreCase = true)) {
+                    return parts[0]
+                }
+            }
+        }
+        if (lines.size == 1) {
+            val firstToken = lines[0].split(Regex("\\s+")).firstOrNull()
+            if (firstToken != null && SHA256_HEX_PATTERN.matches(firstToken)) {
+                return firstToken
+            }
+        }
+        return null
     }
 
     private fun downloadFile(urlStr: String, dst: File, onProgress: (Int) -> Unit) {

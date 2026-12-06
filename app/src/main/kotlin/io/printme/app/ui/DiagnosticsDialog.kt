@@ -18,19 +18,32 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.canonbjl.CanonMaintenance
+import io.printme.canonbjl.CanonPrinterStatus
+import io.printme.canonbjl.MaintenanceProtocol
+import java.util.Locale
 
 @Composable
 fun DiagnosticsDialog(
     printer: ConnectedPrinterUi,
+    protocolOverride: MaintenanceProtocol = MaintenanceProtocol.AUTO,
+    latestStatus: CanonPrinterStatus? = null,
     onDismiss: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
+    val resolvedProtocol = CanonMaintenance.resolveProtocol(
+        profile = printer.effectiveProfile,
+        productId = printer.device.productId,
+        modelName = printer.detected.modelName,
+        override = protocolOverride,
+    )
     val diagText = buildString {
         appendLine("Model: ${printer.detected.modelName}")
-        appendLine("VID:PID: 0x%04X:0x%04X".format(printer.device.vendorId, printer.device.productId))
+        appendLine(String.format(Locale.US, "VID:PID: 0x%04X:0x%04X", printer.device.vendorId, printer.device.productId))
         appendLine("USB Permission: ${printer.hasPermission}")
         appendLine("Matched By: ${printer.detected.matchedBy}")
         appendLine("Effective Profile: ${printer.effectiveProfile.id} (${printer.effectiveProfile.displayName})")
+        appendLine("Maintenance Protocol: ${resolvedProtocol.id} (${resolvedProtocol.displayName}) [override=${protocolOverride.id}]")
         appendLine("CMD: ${printer.detected.commands.joinToString(", ").ifEmpty { "(none)" }}")
         appendLine("Supports BJRaster3: ${printer.detected.supportsBjraster3}, NCCe flag: ${printer.detected.isNewerNcceModel}")
         appendLine("Raw IEEE-1284 Device ID:")
@@ -38,6 +51,32 @@ fun DiagnosticsDialog(
         appendLine("USB Interfaces:")
         for (iface in printer.interfaces) {
             appendLine("  if#${iface.interfaceId} class=${iface.interfaceClass} sub=${iface.interfaceSubclass} proto=${iface.interfaceProtocol} out=${iface.hasOutBulk} in=${iface.hasInBulk}")
+        }
+        appendLine("--- Latest Printer Status / Telemetry ---")
+        if (latestStatus == null) {
+            appendLine("(ยังไม่มีข้อมูลสถานะล่าสุด — กด 'อ่านสถานะ / ระดับหมึกสด' ในศูนย์บำรุงรักษา)")
+        } else {
+            appendLine("Human Message: ${latestStatus.humanMessage}")
+            appendLine("Support Code: ${latestStatus.supportCode ?: "(none)"}")
+            appendLine("Operation/Response: ${latestStatus.operation} / ${latestStatus.response}")
+            appendLine("State/Detail: ${latestStatus.state} / ${latestStatus.detail}")
+            val inkSummary = if (latestStatus.inkStatuses.isEmpty()) {
+                "(none)"
+            } else {
+                latestStatus.inkStatuses.entries.joinToString(", ") { "${it.key}=${it.value}" }
+            }
+            appendLine("Ink Telemetry: $inkSummary")
+            appendLine("Ink Low/Out: ${latestStatus.isInkLowOrOut}, Absorber Warning: ${latestStatus.isAbsorberWarning}")
+            latestStatus.recoveryHint?.let { appendLine("Recovery Hint: $it") }
+            if (latestStatus.rawXml.isNotBlank()) {
+                val xmlSnippet = if (latestStatus.rawXml.length > 600) {
+                    latestStatus.rawXml.take(600) + "... (${latestStatus.rawXml.length} chars)"
+                } else {
+                    latestStatus.rawXml
+                }
+                appendLine("Raw IVEC XML:")
+                appendLine(xmlSnippet)
+            }
         }
     }
 
@@ -52,7 +91,7 @@ fun DiagnosticsDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "⚠️ คำเตือนความเป็นส่วนตัว: ข้อมูลด้านล่างมีเฉพาะสเปกเครื่องพิมพ์ (ไม่มีไฟล์เอกสารส่วนตัว)",
+                    text = "⚠️ คำเตือนความเป็นส่วนตัว: ข้อมูลด้านล่างมีเฉพาะสเปกเครื่องพิมพ์และสถานะเครื่อง (ไม่มีไฟล์เอกสารส่วนตัว)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.secondary,
                 )

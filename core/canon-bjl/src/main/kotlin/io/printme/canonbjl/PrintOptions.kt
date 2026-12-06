@@ -25,6 +25,16 @@ enum class ScaleMode(val id: String, val displayName: String) {
     FILL("fill", "เต็มพื้นที่พิมพ์"),
 }
 
+enum class LayoutMode(val id: String, val displayName: String) {
+    SINGLE("single", "1 หน้าต่อแผ่น"),
+    TWO_UP("two_up", "2 หน้าต่อแผ่น (ประหยัดกระดาษ)"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): LayoutMode = entries.firstOrNull { it.id == id } ?: SINGLE
+    }
+}
+
 data class PrintOptions(
     val paperSize: PaperSize = PaperSize.A4,
     val printMode: PrintMode = PrintMode.STANDARD_600_COLOR,
@@ -33,6 +43,8 @@ data class PrintOptions(
     val scaleMode: ScaleMode = ScaleMode.FIT,
     val rotationDegrees: Int = 0,
     val safeBottomMargin: Boolean = true,
+    val quietMode: Boolean = false,
+    val layoutMode: LayoutMode = LayoutMode.SINGLE,
 ) {
     /**
      * Computes inner pixel padding inside the printable area when [safeBottomMargin] is enabled.

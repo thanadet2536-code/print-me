@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.printme.canonbjl
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+class CanonMaintenanceAndTelemetryTest {
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, from: Int = 0): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        outer@ for (i in from..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    @Test
+    fun resolveProtocolSelectsIvecXmlOrBjlClassicAndHonorsManualOverride() {
+        assertEquals(
+            MaintenanceProtocol.BJL_CLASSIC,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.MP287, productId = 0x1746, modelName = "MP280 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.BJL_CLASSIC,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x1795, modelName = "G2000 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "G2010 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x1839, modelName = "G1010 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.E3100, productId = 0x183B, modelName = "E3100 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0, modelName = "Canon G3010"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.MP287, productId = 0x1746, modelName = "MP287", override = MaintenanceProtocol.IVEC_XML),
+        )
+        assertEquals(
+            MaintenanceProtocol.BJL_CLASSIC,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "G2010 series", override = MaintenanceProtocol.BJL_CLASSIC),
+        )
+    }
+
+    @Test
+    fun ivecXmlPayloadUsesExactNulPaddingAfterStartJob() {
+        val jobId = "00000042"
+        val expectedStartXml =
+            """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description></ivec:param_set></ivec:contents></cmd>"""
+        val expectedStartBytes = expectedStartXml.toByteArray(Charsets.US_ASCII)
+
+        val deepPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_DEEP,
+            inkGroup = InkGroup.BLACK,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+            jobId = jobId,
+        )
+        assertTrue(deepPayload.size > expectedStartBytes.size * 2)
+        assertArrayEquals(expectedStartBytes, deepPayload.copyOfRange(0, expectedStartBytes.size))
+        for (i in expectedStartBytes.size until expectedStartBytes.size * 2) {
+            assertEquals("Expected 0x00 NUL byte at index $i", 0x00.toByte(), deepPayload[i])
+        }
+        val tail = String(
+            deepPayload,
+            expectedStartBytes.size * 2,
+            deepPayload.size - expectedStartBytes.size * 2,
+            Charsets.US_ASCII,
+        )
+        assertTrue(tail.startsWith("""<?xml version="1.0" encoding="utf-8"?><cmd """))
+        assertTrue(tail.contains("""<ivec:operation>Cleaning</ivec:operation>"""))
+        assertTrue(tail.contains("""<ivec:param_set servicetype="maintenance">"""))
+        assertTrue(tail.contains("""<ivec:inkgroup>black</ivec:inkgroup>"""))
+        assertTrue(tail.contains("""<ivec:type>deep</ivec:type>"""))
+        assertTrue(tail.contains("""<ivec:operation>EndJob</ivec:operation>"""))
+
+        val regularPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_REGULAR,
+            inkGroup = InkGroup.ALL,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+            jobId = jobId,
+        )
+        val regularTail = String(
+            regularPayload,
+            expectedStartBytes.size * 2,
+            regularPayload.size - expectedStartBytes.size * 2,
+            Charsets.US_ASCII,
+        )
+        assertTrue(regularTail.contains("""<ivec:inkgroup>all</ivec:inkgroup>"""))
+        assertTrue(regularTail.contains("""<ivec:type>regular</ivec:type>"""))
+
+        val nozzlePayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.NOZZLE_CHECK,
+            inkGroup = InkGroup.ALL,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+            jobId = jobId,
+        )
+        val nozzleTail = String(
+            nozzlePayload,
+            expectedStartBytes.size * 2,
+            nozzlePayload.size - expectedStartBytes.size * 2,
+            Charsets.US_ASCII,
+        )
+        assertTrue(nozzleTail.contains("""<ivec:operation>TestPrint</ivec:operation>"""))
+        assertTrue(nozzleTail.contains("""<ivec:type>nozzle_check</ivec:type>"""))
+
+        val statusPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.STATUS_REFRESH,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+        )
+        assertArrayEquals(IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII), statusPayload)
+    }
+
+    @Test
+    fun bjlClassicPayloadMatchesExactWireFormat() {
+        val escPrefix = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
+        val startV1 = IvecCommands.START_JOB_V1.toByteArray(Charsets.US_ASCII)
+        val shiftV1 = IvecCommands.MODE_SHIFT_V1.toByteArray(Charsets.US_ASCII)
+        val endV1 = IvecCommands.END_JOB_V1.toByteArray(Charsets.US_ASCII)
+
+        val deepAll = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_DEEP,
+            inkGroup = InkGroup.ALL,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
+        )
+        val expectedDeep = startV1 + shiftV1 + escPrefix +
+            "BJLSTART\n@Cleaning=2ALL\nBJLEND\n".toByteArray(Charsets.US_ASCII) + endV1
+        assertArrayEquals(expectedDeep, deepAll)
+
+        val regColor = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_REGULAR,
+            inkGroup = InkGroup.COLOR,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
+        )
+        assertTrue(indexOfBytes(regColor, "BJLSTART\n@Cleaning=1COLOR\nBJLEND\n".toByteArray(Charsets.US_ASCII)) >= 0)
+
+        val nozzle = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.NOZZLE_CHECK,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
+        )
+        assertTrue(indexOfBytes(nozzle, "BJLSTART\n@TestPrint=NozzleCheck\nBJLEND\n".toByteArray(Charsets.US_ASCII)) >= 0)
+
+        val roller = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.ROLLER_CLEAN,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+        )
+        assertTrue(indexOfBytes(roller, (escPrefix + "BJLSTART\n@RollerCleaning=1\nBJLEND\n".toByteArray(Charsets.US_ASCII))) >= 0)
+
+        val bottom = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+        )
+        assertTrue(indexOfBytes(bottom, (escPrefix + "BJLSTART\n@BottomPlateCleaning=1\nBJLEND\n".toByteArray(Charsets.US_ASCII))) >= 0)
+
+        val quietOn = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.QUIET_MODE_ON,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
+        )
+        assertTrue(indexOfBytes(quietOn, "BJLSTART\nControlMode=Common\nSetSilent=ON\nBJLEND\n".toByteArray(Charsets.US_ASCII)) >= 0)
+
+        val quietOff = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.QUIET_MODE_OFF,
+            resolvedProtocol = MaintenanceProtocol.AUTO,
+        )
+        assertTrue(indexOfBytes(quietOff, "BJLSTART\nControlMode=Common\nSetSilent=OFF\nBJLEND\n".toByteArray(Charsets.US_ASCII)) >= 0)
+    }
+
+    @Test
+    fun hardwareGuidesProvideThaiCheatSheetsForAllFamilies() {
+        val g2010 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "G2010 series")
+        assertTrue(g2010.entries.any { it.codeOrSignal.contains("10") })
+        assertTrue(g2010.inkNoteThai.contains("ช่องใส"))
+
+        val g2000 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x1795, modelName = "G2000 series")
+        assertTrue(g2000.entries.any { it.codeOrSignal.contains("กระพริบ 3") })
+        assertTrue(g2000.inkNoteThai.contains("5 วินาที"))
+
+        val mp287 = CanonMaintenance.guideFor(CanonModelProfile.MP287, productId = 0x1746, modelName = "MP287")
+        val codes = mp287.entries.joinToString(" ") { it.codeOrSignal }
+        assertTrue(codes.contains("A") && codes.contains("H") && codes.contains("Y") && codes.contains("U") && codes.contains("L"))
+
+        val mg = CanonMaintenance.guideFor(CanonModelProfile.MG2400)
+        assertTrue(mg.entries.isNotEmpty())
+        assertTrue(mg.inkNoteThai.isNotBlank())
+    }
+
+    @Test
+    fun statusParserDecodesCirAndCtkInkTelemetry() {
+        val cirXml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Idle</ivec:state><ivec:response_detail>CIR:CL=040,BK=UK;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val cirStatus = IvecStatusParser.parse(cirXml)!!
+        assertEquals("40%", cirStatus.inkStatuses["CL"])
+        assertEquals("ไม่ทราบระดับ (UK)", cirStatus.inkStatuses["BK"])
+        assertFalse(cirStatus.isInkLowOrOut)
+        assertFalse(cirStatus.isError)
+
+        val fourTankXml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Online</ivec:state><ivec:response_detail>CIR:BK=100,C=080,M=020,Y=100;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val fourTank = IvecStatusParser.parse(fourTankXml)!!
+        assertEquals(mapOf("BK" to "100%", "C" to "80%", "M" to "20%", "Y" to "100%"), fourTank.inkStatuses)
+        assertFalse(fourTank.isInkLowOrOut)
+
+        val ctkXml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Idle</ivec:state><ivec:response_detail>CTK:CL,LOW,/,BK,SETZ;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val ctkStatus = IvecStatusParser.parse(ctkXml)!!
+        assertEquals("ใกล้หมด", ctkStatus.inkStatuses["CL"])
+        assertEquals("ปกติ", ctkStatus.inkStatuses["BK"])
+        assertTrue(ctkStatus.isInkLowOrOut)
+
+        val ctkOutXml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Idle</ivec:state><ivec:response_detail>CTK:BK,OUT,/,C,IO,/,M,IUK,/,Y,UK;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val ctkOut = IvecStatusParser.parse(ctkOutXml)!!
+        assertEquals("หมด", ctkOut.inkStatuses["BK"])
+        assertEquals("หมด", ctkOut.inkStatuses["C"])
+        assertEquals("ไม่ทราบระดับ (UK)", ctkOut.inkStatuses["M"])
+        assertEquals("ไม่ทราบระดับ (UK)", ctkOut.inkStatuses["Y"])
+        assertTrue(ctkOut.isInkLowOrOut)
+
+        val combinedXml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Idle</ivec:state><ivec:response_detail>CIR:CL=040,BK=UK;CTK:CL,LOW,/,BK,SETZ;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val combined = IvecStatusParser.parse(combinedXml)!!
+        assertEquals("40%", combined.inkStatuses["CL"])
+        assertEquals("ไม่ทราบระดับ (UK)", combined.inkStatuses["BK"])
+        assertTrue(combined.isInkLowOrOut)
+    }
+
+    @Test
+    fun statusParserMapsCanonSupportCodesAndRecoveryHints() {
+        fun parseCode(code: String, state: String = "AttentionRequired"): CanonPrinterStatus {
+            val xml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>$state</ivec:state><vcn:support_code>$code</vcn:support_code></ivec:param_set></ivec:contents></cmd>"""
+            return IvecStatusParser.parse(xml)!!
+        }
+
+        val s1688 = parseCode("1688")
+        assertTrue(s1688.isInkLowOrOut)
+        assertTrue(s1688.isError)
+        assertFalse(s1688.isAbsorberWarning)
+        assertNotNull(s1688.recoveryHint)
+        assertTrue(s1688.recoveryHint!!.contains("5 วินาที"))
+
+        val s1700 = parseCode("1700", state = "Warning")
+        assertTrue(s1700.isAbsorberWarning)
+        assertFalse(s1700.isError)
+        assertNotNull(s1700.recoveryHint)
+        assertTrue(s1700.humanMessage.contains("ใกล้เต็ม"))
+
+        val s5B00 = parseCode("5B00")
+        assertTrue(s5B00.isAbsorberWarning)
+        assertTrue(s5B00.isError)
+        assertNotNull(s5B00.recoveryHint)
+        assertTrue(s5B00.humanMessage.contains("เต็มแล้ว"))
+
+        val s5100 = parseCode("5100")
+        assertTrue(s5100.isError)
+        assertFalse(s5100.isAbsorberWarning)
+        assertNotNull(s5100.recoveryHint)
+
+        val sB200 = parseCode("B200")
+        assertTrue(sB200.isError)
+        assertNotNull(sB200.recoveryHint)
+
+        for (code in listOf("1200", "1300", "1401", "1403", "1485", "1686", "1687", "1701", "5B01")) {
+            val parsed = parseCode(code, state = if (code == "1701") "Warning" else "AttentionRequired")
+            assertNotNull("Expected recoveryHint for $code", parsed.recoveryHint)
+        }
+    }
+
+    @Test
+    fun encoderRespectsQuietModeOverrideWithoutBreakingDefaultBytes() {
+        fun encodeAndCheckBjl(profile: CanonModelProfile, quietOverride: Boolean?): String {
+            val out = ByteArrayOutputStream()
+            val enc = CanonBjlEncoder(
+                out = out,
+                profile = profile,
+                paperSize = PaperSize.A4,
+                printMode = PrintMode.FAST_300_MONO,
+                quietModeOverride = quietOverride,
+            )
+            enc.startJob()
+            enc.beginPage()
+            enc.addBlankLines(8)
+            enc.endPage()
+            enc.endJob()
+            return String(out.toByteArray(), Charsets.ISO_8859_1)
+        }
+
+        val g2000Default = encodeAndCheckBjl(CanonModelProfile.G2000_G2010, null)
+        assertFalse(g2000Default.contains("SetSilent="))
+
+        val g2000QuietOn = encodeAndCheckBjl(CanonModelProfile.G2000_G2010, true)
+        assertTrue(g2000QuietOn.contains("BJLSTART\nControlMode=Common\nSetSilent=ON\nBJLEND\n"))
+
+        val mp287Default = encodeAndCheckBjl(CanonModelProfile.MP287, null)
+        assertTrue(mp287Default.contains("BJLSTART\nControlMode=Common\nSetSilent=OFF\nBJLEND\n"))
+
+        val mp287QuietOn = encodeAndCheckBjl(CanonModelProfile.MP287, true)
+        assertTrue(mp287QuietOn.contains("BJLSTART\nControlMode=Common\nSetSilent=ON\nBJLEND\n"))
+        assertFalse(mp287QuietOn.contains("SetSilent=OFF"))
+
+        val defaultOpts = PrintOptions()
+        assertFalse(defaultOpts.quietMode)
+        assertEquals(LayoutMode.SINGLE, defaultOpts.layoutMode)
+        assertEquals(LayoutMode.TWO_UP, LayoutMode.fromId("two_up"))
+        assertEquals(MaintenanceProtocol.AUTO, MaintenanceProtocol.fromId("unknown"))
+        assertEquals(InkGroup.ALL, InkGroup.fromId(null))
+        assertEquals(MaintenanceAction.STATUS_REFRESH, MaintenanceAction.fromId(null))
+    }
+}

@@ -37,4 +37,32 @@ class PageRangeAndStatusAndVersionTest {
         assertFalse(VersionComparator.isNewer("v0.2.0-beta.1", "0.2.0"))
         assertTrue(VersionComparator.isNewer("v0.2.0", "0.2.0-beta.1"))
     }
+
+    @Test
+    fun versionComparatorStripsFlavorSuffixesWhilePreservingPrereleases() {
+        assertEquals(
+            VersionComparator.SemVer(0, 2, 0, isPrerelease = false),
+            VersionComparator.parse("0.2.0-github"),
+        )
+        assertEquals(
+            VersionComparator.SemVer(0, 2, 0, isPrerelease = false),
+            VersionComparator.parse("0.2.0-github-debug"),
+        )
+        assertEquals(
+            VersionComparator.SemVer(0, 2, 0, isPrerelease = false),
+            VersionComparator.parse("v0.2.0-OFFLINE-DEBUG"),
+        )
+        assertEquals(
+            VersionComparator.SemVer(0, 2, 0, isPrerelease = true),
+            VersionComparator.parse("0.2.0-beta1"),
+        )
+        assertEquals(
+            VersionComparator.SemVer(0, 2, 0, isPrerelease = true),
+            VersionComparator.parse("0.2.0-beta.1-github"),
+        )
+        assertFalse(VersionComparator.isNewer("v0.2.0", "0.2.0-github"))
+        assertFalse(VersionComparator.isNewer("v0.2.0", "0.2.0-github-debug"))
+        assertTrue(VersionComparator.isNewer("v0.2.1", "0.2.0-github"))
+        assertTrue(VersionComparator.isNewer("v0.2.0", "0.2.0-beta1"))
+    }
 }

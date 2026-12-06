@@ -20,8 +20,14 @@ object VersionComparator {
         }
     }
 
+    private val FLAVOR_SUFFIXES = listOf("-github", "-offline", "-debug")
+
     fun parse(raw: String): SemVer? {
-        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        var cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        while (true) {
+            val matched = FLAVOR_SUFFIXES.firstOrNull { cleaned.endsWith(it, ignoreCase = true) } ?: break
+            cleaned = cleaned.dropLast(matched.length)
+        }
         if (cleaned.isEmpty()) return null
         val dashIdx = cleaned.indexOf('-')
         val numericPart = if (dashIdx >= 0) cleaned.substring(0, dashIdx) else cleaned

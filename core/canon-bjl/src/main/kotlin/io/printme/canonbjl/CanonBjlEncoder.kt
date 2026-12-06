@@ -14,6 +14,7 @@ class CanonBjlEncoder(
     private val paperSize: PaperSize,
     private val printMode: PrintMode,
     private val onSync: ((stage: String) -> Unit)? = null,
+    private val quietModeOverride: Boolean? = null,
 ) {
     val dpi: Int = printMode.dpi
     val printableWidthPx: Int = paperSize.printableWidthPx(dpi)
@@ -46,10 +47,15 @@ class CanonBjlEncoder(
     fun beginPage() {
         val first = pagesStarted++ == 0
 
-        if (first && profile.bjlControlCommand != null) {
+        val bjlCmd = if (quietModeOverride != null) {
+            "SetSilent=${if (quietModeOverride) "ON" else "OFF"}"
+        } else {
+            profile.bjlControlCommand
+        }
+        if (first && bjlCmd != null) {
             out.write(BJL_CONTROL_HEADER)
             out.write("BJLSTART\nControlMode=Common\n".toByteArray(Charsets.US_ASCII))
-            out.write(profile.bjlControlCommand.toByteArray(Charsets.US_ASCII))
+            out.write(bjlCmd.toByteArray(Charsets.US_ASCII))
             out.write("\nBJLEND\n".toByteArray(Charsets.US_ASCII))
         }
         if (first) {

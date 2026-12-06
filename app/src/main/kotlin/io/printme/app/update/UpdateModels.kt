@@ -9,6 +9,8 @@ data class ReleaseInfo(
     val apkName: String,
     val sha256Url: String?,
     val htmlUrl: String,
+    val apkSizeBytes: Long = 0L,
+    val publishedAt: String = "",
 )
 
 sealed interface UpdateCheckResult {

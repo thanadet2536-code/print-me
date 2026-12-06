@@ -20,11 +20,44 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
 
 class JobCancelledException : IOException("ผู้ใช้ยกเลิกงานพิมพ์")
+
+object UsbSessionLock {
+    val lock = ReentrantLock()
+
+    @Volatile
+    var isBusy: Boolean = false
+
+    private val cachedInfo = ConcurrentHashMap<String, DetectedPrinterInfo>()
+
+    internal fun getCachedInfo(key: String): DetectedPrinterInfo? = cachedInfo[key]
+
+    internal fun putCachedInfo(key: String, info: DetectedPrinterInfo) {
+        cachedInfo[key] = info
+    }
+
+    fun clearDisconnectedCache(activeKeys: Set<String>) {
+        cachedInfo.keys.retainAll(activeKeys)
+    }
+
+    inline fun <T> withSession(block: () -> T): T {
+        lock.lock()
+        val isTopLevel = lock.holdCount == 1
+        if (isTopLevel) isBusy = true
+        return try {
+            block()
+        } finally {
+            if (isTopLevel) isBusy = false
+            lock.unlock()
+        }
+    }
+}
 
 data class UsbInterfaceReport(
     val interfaceId: Int,
@@ -184,6 +217,92 @@ class CanonUsbTransport private constructor(
         softReset()
     }
 
+    fun executeMaintenancePayload(
+        payload: ByteArray,
+        waitSeconds: Int,
+        isStatusOnly: Boolean = false,
+        cancelled: () -> Boolean,
+        onTick: (elapsedSec: Int, status: CanonPrinterStatus?) -> Unit,
+    ): CanonPrinterStatus? {
+        startStatusReader()
+        val initialStatusAtMs = lastStatusAtMs
+
+        if (isStatusOnly) {
+            requestStatus()
+        } else {
+            val out = outputStream(cancelled)
+            var offset = 0
+            while (offset < payload.size) {
+                if (cancelled()) throw JobCancelledException()
+                val chunk = minOf(4096, payload.size - offset)
+                out.write(payload, offset, chunk)
+                offset += chunk
+            }
+            out.flush()
+        }
+
+        val totalWaitMs = waitSeconds.coerceAtLeast(1) * 1000L
+        val startMs = System.currentTimeMillis()
+        var lastPollMs = startMs
+        var lastTickSec = -1
+        var lastTickStatusAtMs = initialStatusAtMs
+        var sawBusy = false
+
+        while (true) {
+            if (cancelled()) throw JobCancelledException()
+
+            val now = System.currentTimeMillis()
+            val elapsedMs = now - startMs
+            val elapsedSec = (elapsedMs / 1000L).toInt()
+            val status = lastStatus
+            val statusTimestamp = lastStatusAtMs
+
+            if (elapsedSec != lastTickSec || statusTimestamp != lastTickStatusAtMs) {
+                lastTickSec = elapsedSec
+                lastTickStatusAtMs = statusTimestamp
+                onTick(elapsedSec, status)
+            }
+
+            if (status != null) {
+                val printerBusy = status.isBusy ||
+                    status.state.equals("Busy", ignoreCase = true) ||
+                    status.state.equals("Processing", ignoreCase = true) ||
+                    status.state.equals("Cleaning", ignoreCase = true)
+                if (printerBusy) {
+                    sawBusy = true
+                }
+
+                if (isStatusOnly && statusTimestamp > initialStatusAtMs && elapsedMs >= 1000L) {
+                    break
+                }
+                if (!isStatusOnly && sawBusy && !printerBusy && elapsedMs >= 4000L) {
+                    break
+                }
+            }
+
+            if (elapsedMs >= totalWaitMs) {
+                break
+            }
+
+            if (now - lastPollMs >= 2000L) {
+                lastPollMs = now
+                try {
+                    requestStatus()
+                } catch (_: Exception) {
+                }
+            }
+
+            try {
+                Thread.sleep(250L)
+            } catch (_: InterruptedException) {
+                if (cancelled()) throw JobCancelledException()
+                break
+            }
+        }
+
+        return lastStatus
+    }
+
     fun cancelOnPrinter() {
         try {
             softReset()
@@ -274,6 +393,13 @@ class CanonUsbTransport private constructor(
 
     companion object {
         const val ACTION_USB_PERMISSION = "io.printme.app.USB_PERMISSION"
+
+        fun cacheKey(device: UsbDevice): String =
+            "${device.deviceName}_${device.vendorId}_${device.productId}"
+
+        fun clearDisconnectedCache(activeKeys: Set<String>) {
+            UsbSessionLock.clearDisconnectedCache(activeKeys)
+        }
 
         fun usbManager(context: Context): UsbManager =
             context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -373,21 +499,46 @@ class CanonUsbTransport private constructor(
         fun probePrinterInfo(context: Context, device: UsbDevice): Pair<DetectedPrinterInfo, List<UsbInterfaceReport>> {
             val ifaces = inspectInterfaces(device)
             val mgr = usbManager(context)
+            val key = cacheKey(device)
+            val cached = UsbSessionLock.getCachedInfo(key)
+
+            if (cached != null && cached.rawDeviceId.isNotEmpty()) {
+                return cached to ifaces
+            }
+
+            if (UsbSessionLock.isBusy) {
+                val info = cached ?: CanonModelDetector.detect(
+                    vendorId = device.vendorId,
+                    productId = device.productId,
+                    deviceId = "",
+                    fallbackProductName = device.productName.orEmpty(),
+                )
+                return info to ifaces
+            }
+
             var rawDevId = ""
-            if (mgr.hasPermission(device)) {
+            if (mgr.hasPermission(device) && UsbSessionLock.lock.tryLock()) {
                 try {
-                    open(context, device).use { transport ->
-                        rawDevId = transport.readDeviceId()
+                    if (!UsbSessionLock.isBusy) {
+                        open(context, device).use { transport ->
+                            rawDevId = transport.readDeviceId()
+                        }
                     }
                 } catch (_: Exception) {
+                } finally {
+                    UsbSessionLock.lock.unlock()
                 }
             }
+
             val detected = CanonModelDetector.detect(
                 vendorId = device.vendorId,
                 productId = device.productId,
                 deviceId = rawDevId,
                 fallbackProductName = device.productName.orEmpty(),
             )
+            if (rawDevId.isNotEmpty()) {
+                UsbSessionLock.putCachedInfo(key, detected)
+            }
             return detected to ifaces
         }
     }

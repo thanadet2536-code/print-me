@@ -84,6 +84,8 @@ class UsbPrinterMonitor(
     fun refreshSync() {
         val mgr = CanonUsbTransport.usbManager(appContext)
         val devices = CanonUsbTransport.listConnectedPrinters(appContext)
+        val activeCacheKeys = devices.map { CanonUsbTransport.cacheKey(it) }.toSet()
+        CanonUsbTransport.clearDisconnectedCache(activeCacheKeys)
         _printers.value = devices.map { dev ->
             val hasPerm = mgr.hasPermission(dev)
             val (detected, ifaces) = CanonUsbTransport.probePrinterInfo(appContext, dev)

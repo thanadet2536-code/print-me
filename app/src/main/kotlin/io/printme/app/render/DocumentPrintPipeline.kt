@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
@@ -16,6 +18,7 @@ import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import io.printme.canonbjl.CanonBjlEncoder
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PageRangeParser
 import io.printme.canonbjl.PrintOptions
 import io.printme.canonbjl.ScaleMode
@@ -33,6 +36,14 @@ sealed interface PrintSource {
 
     data class PdfUri(val uri: Uri, override val displayName: String) : PrintSource
     data class ImageUri(val uri: Uri, override val displayName: String) : PrintSource
+    data class IdCardSheet(
+        val frontUri: Uri,
+        val backUri: Uri?,
+        val scalePercent: Int = 100,
+        val highContrastMono: Boolean = false,
+        override val displayName: String = "สำเนาบัตรประชาชน (หน้า-หลัง)",
+    ) : PrintSource
+
     data object TestPage : PrintSource {
         override val displayName: String = "หน้าทดสอบ (PrintMe Calibration)"
     }
@@ -45,6 +56,8 @@ data class PreviewResult(
 
 object DocumentPrintPipeline {
     const val BAND_HEIGHT = 256 // multiple of 8 for Canon ESC (F blocks
+    private const val ID_CARD_WIDTH_MM = 85.6f
+    private const val ID_CARD_HEIGHT_MM = 54.0f
 
     fun queryDisplayName(context: Context, uri: Uri, fallback: String): String {
         return try {
@@ -103,24 +116,55 @@ object DocumentPrintPipeline {
             is PrintSource.PdfUri -> {
                 openSeekablePdf(context, source.uri) { pfd ->
                     PdfRenderer(pfd).use { renderer ->
-                        totalPages = renderer.pageCount
-                        val safeIdx = pageIndex.coerceIn(0, max(0, totalPages - 1))
-                        if (totalPages > 0) {
-                            renderer.openPage(safeIdx).use { page ->
-                                val m = computeTransformMatrix(
-                                    srcW = page.width.toFloat(),
-                                    srcH = page.height.toFloat(),
-                                    target = targetRect,
-                                    rotationDegrees = options.rotationDegrees,
-                                    scaleMode = options.scaleMode,
-                                )
-                                val clipRect = android.graphics.Rect(
-                                    targetRect.left.toInt().coerceIn(0, outW),
-                                    targetRect.top.toInt().coerceIn(0, outH),
-                                    targetRect.right.toInt().coerceIn(0, outW),
-                                    targetRect.bottom.toInt().coerceIn(0, outH),
-                                )
-                                page.render(previewBmp, clipRect, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val rawCount = renderer.pageCount
+                        val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && rawCount > 1
+                        if (useTwoUp) {
+                            totalPages = (rawCount + 1) / 2
+                            val safeSheet = pageIndex.coerceIn(0, max(0, totalPages - 1))
+                            val firstIdx = safeSheet * 2
+                            val secondIdx = firstIdx + 1
+                            val (topRect, bottomRect) = splitTwoUpRects(targetRect)
+                            if (firstIdx < rawCount) {
+                                renderer.openPage(firstIdx).use { page ->
+                                    renderPdfPageToBitmap(
+                                        page = page,
+                                        destBmp = previewBmp,
+                                        destRect = topRect,
+                                        maxW = outW,
+                                        maxH = outH,
+                                        options = options,
+                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                    )
+                                }
+                            }
+                            if (secondIdx < rawCount) {
+                                renderer.openPage(secondIdx).use { page ->
+                                    renderPdfPageToBitmap(
+                                        page = page,
+                                        destBmp = previewBmp,
+                                        destRect = bottomRect,
+                                        maxW = outW,
+                                        maxH = outH,
+                                        options = options,
+                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                    )
+                                }
+                            }
+                        } else {
+                            totalPages = rawCount
+                            val safeIdx = pageIndex.coerceIn(0, max(0, totalPages - 1))
+                            if (totalPages > 0) {
+                                renderer.openPage(safeIdx).use { page ->
+                                    renderPdfPageToBitmap(
+                                        page = page,
+                                        destBmp = previewBmp,
+                                        destRect = targetRect,
+                                        maxW = outW,
+                                        maxH = outH,
+                                        options = options,
+                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                    )
+                                }
                             }
                         }
                     }
@@ -144,6 +188,50 @@ object DocumentPrintPipeline {
                     canvas.restore()
                 } finally {
                     decoded.recycle()
+                }
+            }
+            is PrintSource.IdCardSheet -> {
+                val frontBmp = decodeOrientedBitmap(context, source.frontUri, maxDim = 2048)
+                val backBmp = source.backUri?.let { decodeOrientedBitmap(context, it, maxDim = 2048) }
+                try {
+                    val canvas = Canvas(previewBmp)
+                    val layout = computeIdCardLayout(
+                        targetRect = targetRect,
+                        dpi = 300f * scaleOut,
+                        scalePercent = source.scalePercent,
+                        hasBack = backBmp != null,
+                    )
+                    val paint = createIdCardPaint(source.highContrastMono)
+                    val markPaint = createCropMarkPaint(300f * scaleOut)
+                    drawIdCardInBand(
+                        canvas = canvas,
+                        bitmap = frontBmp,
+                        cardRect = layout.frontRect,
+                        bandTop = 0,
+                        bandH = outH,
+                        paint = paint,
+                        markPaint = markPaint,
+                        markLen = layout.cropMarkLenPx,
+                        rotationDegrees = options.rotationDegrees,
+                        scaleMode = options.scaleMode,
+                    )
+                    if (backBmp != null && layout.backRect != null) {
+                        drawIdCardInBand(
+                            canvas = canvas,
+                            bitmap = backBmp,
+                            cardRect = layout.backRect,
+                            bandTop = 0,
+                            bandH = outH,
+                            paint = paint,
+                            markPaint = markPaint,
+                            markLen = layout.cropMarkLenPx,
+                            rotationDegrees = options.rotationDegrees,
+                            scaleMode = options.scaleMode,
+                        )
+                    }
+                } finally {
+                    frontBmp.recycle()
+                    backBmp?.recycle()
                 }
             }
         }
@@ -170,6 +258,7 @@ object DocumentPrintPipeline {
             paperSize = options.paperSize,
             printMode = options.printMode,
             onSync = onSync,
+            quietModeOverride = if (options.quietMode) true else null,
         )
         val dpi = encoder.dpi
         val areaW = encoder.printableWidthPx
@@ -248,6 +337,71 @@ object DocumentPrintPipeline {
                         decoded.recycle()
                     }
                 }
+                is PrintSource.IdCardSheet -> {
+                    val maxDecodeDim = max(areaW, areaH).coerceAtMost(4200)
+                    val frontBmp = decodeOrientedBitmap(context, source.frontUri, maxDim = maxDecodeDim)
+                    val backBmp = source.backUri?.let { decodeOrientedBitmap(context, it, maxDim = maxDecodeDim) }
+                    val bandBitmap = Bitmap.createBitmap(areaW, BAND_HEIGHT, Bitmap.Config.ARGB_8888)
+                    val rowBuf = IntArray(areaW)
+                    try {
+                        val canvas = Canvas(bandBitmap)
+                        val layout = computeIdCardLayout(
+                            targetRect = targetRect,
+                            dpi = dpi.toFloat(),
+                            scalePercent = source.scalePercent,
+                            hasBack = backBmp != null,
+                        )
+                        val paint = createIdCardPaint(source.highContrastMono)
+                        val markPaint = createCropMarkPaint(dpi.toFloat())
+                        for (copy in 1..copies) {
+                            if (cancelled()) return
+                            onProgress(copy, copies, "กำลังพิมพ์สำเนาบัตรประชาชน (ชุดที่ $copy/$copies)")
+                            encoder.beginPage()
+                            var bandTop = 0
+                            while (bandTop < areaH) {
+                                if (cancelled()) return
+                                val bandH = min(BAND_HEIGHT, areaH - bandTop)
+                                bandBitmap.eraseColor(Color.WHITE)
+                                drawIdCardInBand(
+                                    canvas = canvas,
+                                    bitmap = frontBmp,
+                                    cardRect = layout.frontRect,
+                                    bandTop = bandTop,
+                                    bandH = bandH,
+                                    paint = paint,
+                                    markPaint = markPaint,
+                                    markLen = layout.cropMarkLenPx,
+                                    rotationDegrees = options.rotationDegrees,
+                                    scaleMode = options.scaleMode,
+                                )
+                                if (backBmp != null && layout.backRect != null) {
+                                    drawIdCardInBand(
+                                        canvas = canvas,
+                                        bitmap = backBmp,
+                                        cardRect = layout.backRect,
+                                        bandTop = bandTop,
+                                        bandH = bandH,
+                                        paint = paint,
+                                        markPaint = markPaint,
+                                        markLen = layout.cropMarkLenPx,
+                                        rotationDegrees = options.rotationDegrees,
+                                        scaleMode = options.scaleMode,
+                                    )
+                                }
+                                for (localY in 0 until bandH) {
+                                    bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
+                                    encoder.addArgbLine(rowBuf, 0, areaW)
+                                }
+                                bandTop += bandH
+                            }
+                            encoder.endPage()
+                        }
+                    } finally {
+                        bandBitmap.recycle()
+                        frontBmp.recycle()
+                        backBmp?.recycle()
+                    }
+                }
                 is PrintSource.PdfUri -> {
                     openSeekablePdf(context, source.uri) { pfd ->
                         streamPdfFromFd(
@@ -297,6 +451,7 @@ object DocumentPrintPipeline {
                     paperSize = options.paperSize,
                     printMode = options.printMode,
                     onSync = onSync,
+                    quietModeOverride = if (options.quietMode) true else null,
                 )
                 val box = options.contentBoxPx(encoder.dpi)
                 val targetRect = RectF(
@@ -342,45 +497,151 @@ object DocumentPrintPipeline {
                     throw IOException("ไม่พบหน้าเอกสารที่ตรงกับช่วงที่ระบุ")
                 }
                 val copies = options.copies.coerceIn(1, 99)
-                val totalJobs = pages.size * copies
-                var jobIdx = 0
-                for (copy in 1..copies) {
-                    for (pageIndex in pages) {
-                        if (cancelled()) return
-                        jobIdx++
-                        onProgress(jobIdx, totalJobs, "กำลังพิมพ์หน้า ${pageIndex + 1} (แผ่นที่ $jobIdx/$totalJobs)")
-                        renderer.openPage(pageIndex).use { page ->
-                            val baseMatrix = computeTransformMatrix(
-                                srcW = page.width.toFloat(),
-                                srcH = page.height.toFloat(),
-                                target = targetRect,
-                                rotationDegrees = options.rotationDegrees,
-                                scaleMode = options.scaleMode,
-                            )
-                            encoder.beginPage()
-                            var bandTop = 0
-                            while (bandTop < areaH) {
-                                if (cancelled()) return
-                                val bandH = min(BAND_HEIGHT, areaH - bandTop)
-                                bandBitmap.eraseColor(Color.WHITE)
-                                val bandMatrix = Matrix(baseMatrix)
-                                bandMatrix.postTranslate(0f, -bandTop.toFloat())
-                                val clipRect = android.graphics.Rect(
-                                    targetRect.left.toInt().coerceIn(0, areaW),
-                                    (targetRect.top - bandTop).toInt().coerceIn(0, bandH),
-                                    targetRect.right.toInt().coerceIn(0, areaW),
-                                    (targetRect.bottom - bandTop).toInt().coerceIn(0, bandH),
+                val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
+
+                if (!useTwoUp) {
+                    val totalJobs = pages.size * copies
+                    var jobIdx = 0
+                    for (copy in 1..copies) {
+                        for (pageIndex in pages) {
+                            if (cancelled()) return
+                            jobIdx++
+                            onProgress(jobIdx, totalJobs, "กำลังพิมพ์หน้า ${pageIndex + 1} (แผ่นที่ $jobIdx/$totalJobs)")
+                            renderer.openPage(pageIndex).use { page ->
+                                val baseMatrix = computeTransformMatrix(
+                                    srcW = page.width.toFloat(),
+                                    srcH = page.height.toFloat(),
+                                    target = targetRect,
+                                    rotationDegrees = options.rotationDegrees,
+                                    scaleMode = options.scaleMode,
                                 )
-                                if (clipRect.width() > 0 && clipRect.height() > 0) {
-                                    page.render(bandBitmap, clipRect, bandMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                encoder.beginPage()
+                                var bandTop = 0
+                                while (bandTop < areaH) {
+                                    if (cancelled()) return
+                                    val bandH = min(BAND_HEIGHT, areaH - bandTop)
+                                    bandBitmap.eraseColor(Color.WHITE)
+                                    val bandMatrix = Matrix(baseMatrix)
+                                    bandMatrix.postTranslate(0f, -bandTop.toFloat())
+                                    val clipRect = android.graphics.Rect(
+                                        targetRect.left.toInt().coerceIn(0, areaW),
+                                        (targetRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                        targetRect.right.toInt().coerceIn(0, areaW),
+                                        (targetRect.bottom - bandTop).toInt().coerceIn(0, bandH),
+                                    )
+                                    if (clipRect.width() > 0 && clipRect.height() > 0) {
+                                        page.render(bandBitmap, clipRect, bandMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                    }
+                                    for (localY in 0 until bandH) {
+                                        bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
+                                        encoder.addArgbLine(rowBuf, 0, areaW)
+                                    }
+                                    bandTop += bandH
                                 }
-                                for (localY in 0 until bandH) {
-                                    bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
-                                    encoder.addArgbLine(rowBuf, 0, areaW)
-                                }
-                                bandTop += bandH
+                                encoder.endPage()
                             }
-                            encoder.endPage()
+                        }
+                    }
+                } else {
+                    val sheets = pages.chunked(2)
+                    val totalJobs = sheets.size * copies
+                    val (topRect, bottomRect) = splitTwoUpRects(targetRect)
+                    var jobIdx = 0
+                    for (copy in 1..copies) {
+                        for (sheet in sheets) {
+                            if (cancelled()) return
+                            jobIdx++
+                            val firstIdx = sheet[0]
+                            val secondIdx = sheet.getOrNull(1)
+                            val pageLabel = if (secondIdx != null) {
+                                "หน้า ${firstIdx + 1}-${secondIdx + 1}"
+                            } else {
+                                "หน้า ${firstIdx + 1}"
+                            }
+                            onProgress(jobIdx, totalJobs, "กำลังพิมพ์ $pageLabel (แผ่นที่ $jobIdx/$totalJobs)")
+
+                            var page1: PdfRenderer.Page? = null
+                            var page2: PdfRenderer.Page? = null
+                            try {
+                                page1 = renderer.openPage(firstIdx)
+                                val topMatrix = computeTransformMatrix(
+                                    srcW = page1.width.toFloat(),
+                                    srcH = page1.height.toFloat(),
+                                    target = topRect,
+                                    rotationDegrees = options.rotationDegrees,
+                                    scaleMode = options.scaleMode,
+                                )
+                                var botMatrix: Matrix? = null
+
+                                encoder.beginPage()
+                                var bandTop = 0
+                                while (bandTop < areaH) {
+                                    if (cancelled()) return
+                                    val bandH = min(BAND_HEIGHT, areaH - bandTop)
+                                    bandBitmap.eraseColor(Color.WHITE)
+
+                                    val topClip = android.graphics.Rect(
+                                        topRect.left.toInt().coerceIn(0, areaW),
+                                        (topRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                        topRect.right.toInt().coerceIn(0, areaW),
+                                        (topRect.bottom - bandTop).toInt().coerceIn(0, bandH),
+                                    )
+                                    val currentP1 = page1
+                                    if (currentP1 != null && topClip.width() > 0 && topClip.height() > 0) {
+                                        val bandTopMatrix = Matrix(topMatrix)
+                                        bandTopMatrix.postTranslate(0f, -bandTop.toFloat())
+                                        currentP1.render(bandBitmap, topClip, bandTopMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                    }
+
+                                    if (secondIdx != null) {
+                                        val botClip = android.graphics.Rect(
+                                            bottomRect.left.toInt().coerceIn(0, areaW),
+                                            (bottomRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                            bottomRect.right.toInt().coerceIn(0, areaW),
+                                            (bottomRect.bottom - bandTop).toInt().coerceIn(0, bandH),
+                                        )
+                                        if (botClip.width() > 0 && botClip.height() > 0) {
+                                            try {
+                                                page1?.close()
+                                            } catch (_: Exception) {
+                                            }
+                                            page1 = null
+                                            val currentP2 = page2 ?: renderer.openPage(secondIdx).also { p2 ->
+                                                page2 = p2
+                                                botMatrix = computeTransformMatrix(
+                                                    srcW = p2.width.toFloat(),
+                                                    srcH = p2.height.toFloat(),
+                                                    target = bottomRect,
+                                                    rotationDegrees = options.rotationDegrees,
+                                                    scaleMode = options.scaleMode,
+                                                )
+                                            }
+                                            val activeBotMatrix = botMatrix
+                                            if (activeBotMatrix != null) {
+                                                val bandBotMatrix = Matrix(activeBotMatrix)
+                                                bandBotMatrix.postTranslate(0f, -bandTop.toFloat())
+                                                currentP2.render(bandBitmap, botClip, bandBotMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                            }
+                                        }
+                                    }
+
+                                    for (localY in 0 until bandH) {
+                                        bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
+                                        encoder.addArgbLine(rowBuf, 0, areaW)
+                                    }
+                                    bandTop += bandH
+                                }
+                                encoder.endPage()
+                            } finally {
+                                try {
+                                    page1?.close()
+                                } catch (_: Exception) {
+                                }
+                                try {
+                                    page2?.close()
+                                } catch (_: Exception) {
+                                }
+                            }
                         }
                     }
                 }
@@ -388,6 +649,165 @@ object DocumentPrintPipeline {
         } finally {
             bandBitmap.recycle()
         }
+    }
+
+    private fun splitTwoUpRects(targetRect: RectF): Pair<RectF, RectF> {
+        val gap = min(targetRect.height() * 0.025f, targetRect.width() * 0.04f)
+        val halfH = (targetRect.height() - gap) / 2f
+        val topRect = RectF(targetRect.left, targetRect.top, targetRect.right, targetRect.top + halfH)
+        val bottomRect = RectF(targetRect.left, targetRect.top + halfH + gap, targetRect.right, targetRect.bottom)
+        return topRect to bottomRect
+    }
+
+    private fun renderPdfPageToBitmap(
+        page: PdfRenderer.Page,
+        destBmp: Bitmap,
+        destRect: RectF,
+        maxW: Int,
+        maxH: Int,
+        options: PrintOptions,
+        renderMode: Int,
+    ) {
+        val m = computeTransformMatrix(
+            srcW = page.width.toFloat(),
+            srcH = page.height.toFloat(),
+            target = destRect,
+            rotationDegrees = options.rotationDegrees,
+            scaleMode = options.scaleMode,
+        )
+        val clipRect = android.graphics.Rect(
+            destRect.left.toInt().coerceIn(0, maxW),
+            destRect.top.toInt().coerceIn(0, maxH),
+            destRect.right.toInt().coerceIn(0, maxW),
+            destRect.bottom.toInt().coerceIn(0, maxH),
+        )
+        if (clipRect.width() > 0 && clipRect.height() > 0) {
+            page.render(destBmp, clipRect, m, renderMode)
+        }
+    }
+
+    private data class IdCardLayout(
+        val frontRect: RectF,
+        val backRect: RectF?,
+        val cropMarkLenPx: Float,
+    )
+
+    private fun computeIdCardLayout(
+        targetRect: RectF,
+        dpi: Float,
+        scalePercent: Int,
+        hasBack: Boolean,
+    ): IdCardLayout {
+        val pxPerMm = dpi / 25.4f
+        val gap = min(targetRect.height() * 0.03f, pxPerMm * 6f)
+        val upperHalf = RectF(targetRect.left, targetRect.top, targetRect.right, targetRect.centerY() - gap / 2f)
+        val lowerHalf = RectF(targetRect.left, targetRect.centerY() + gap / 2f, targetRect.right, targetRect.bottom)
+
+        val factor = scalePercent.coerceIn(50, 200) / 100f
+        val desiredW = ID_CARD_WIDTH_MM * factor * pxPerMm
+        val desiredH = ID_CARD_HEIGHT_MM * factor * pxPerMm
+        val maxW = upperHalf.width() * 0.94f
+        val maxH = upperHalf.height() * 0.94f
+        val clamp = min(1f, min(maxW / max(1f, desiredW), maxH / max(1f, desiredH)))
+        val cardW = desiredW * clamp
+        val cardH = desiredH * clamp
+
+        val frontRect = RectF(
+            upperHalf.centerX() - cardW / 2f,
+            upperHalf.centerY() - cardH / 2f,
+            upperHalf.centerX() + cardW / 2f,
+            upperHalf.centerY() + cardH / 2f,
+        )
+        val backRect = if (hasBack) {
+            RectF(
+                lowerHalf.centerX() - cardW / 2f,
+                lowerHalf.centerY() - cardH / 2f,
+                lowerHalf.centerX() + cardW / 2f,
+                lowerHalf.centerY() + cardH / 2f,
+            )
+        } else {
+            null
+        }
+        val cropLen = (4.0f * pxPerMm).coerceAtLeast(5f)
+        return IdCardLayout(frontRect = frontRect, backRect = backRect, cropMarkLenPx = cropLen)
+    }
+
+    private fun createIdCardPaint(highContrastMono: Boolean): Paint {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        if (highContrastMono) {
+            val gray = ColorMatrix().apply { setSaturation(0f) }
+            val contrast = 1.45f
+            val translate = (-0.5f * contrast + 0.5f) * 255f + 16f
+            gray.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        contrast, 0f, 0f, 0f, translate,
+                        0f, contrast, 0f, 0f, translate,
+                        0f, 0f, contrast, 0f, translate,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+            paint.colorFilter = ColorMatrixColorFilter(gray)
+        }
+        return paint
+    }
+
+    private fun createCropMarkPaint(dpi: Float): Paint {
+        val pxPerMm = dpi / 25.4f
+        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(110, 110, 110)
+            strokeWidth = (0.35f * pxPerMm).coerceIn(1f, 3f)
+            style = Paint.Style.STROKE
+        }
+    }
+
+    private fun drawIdCardInBand(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        cardRect: RectF,
+        bandTop: Int,
+        bandH: Int,
+        paint: Paint,
+        markPaint: Paint,
+        markLen: Float,
+        rotationDegrees: Int,
+        scaleMode: ScaleMode,
+    ) {
+        val shifted = RectF(
+            cardRect.left,
+            cardRect.top - bandTop,
+            cardRect.right,
+            cardRect.bottom - bandTop,
+        )
+        if (shifted.bottom + markLen < 0f || shifted.top - markLen > bandH.toFloat()) return
+
+        val effectiveRot = if (bitmap.height > bitmap.width) (rotationDegrees + 90) % 360 else rotationDegrees
+        val m = computeTransformMatrix(
+            srcW = bitmap.width.toFloat(),
+            srcH = bitmap.height.toFloat(),
+            target = shifted,
+            rotationDegrees = effectiveRot,
+            scaleMode = scaleMode,
+        )
+        canvas.save()
+        canvas.clipRect(shifted)
+        canvas.drawBitmap(bitmap, m, paint)
+        canvas.restore()
+
+        // Subtle L-shaped corner crop marks
+        val l = shifted.left
+        val t = shifted.top
+        val r = shifted.right
+        val b = shifted.bottom
+        canvas.drawLine(l, t, l + markLen, t, markPaint)
+        canvas.drawLine(l, t, l, t + markLen, markPaint)
+        canvas.drawLine(r - markLen, t, r, t, markPaint)
+        canvas.drawLine(r, t, r, t + markLen, markPaint)
+        canvas.drawLine(l, b, l + markLen, b, markPaint)
+        canvas.drawLine(l, b - markLen, l, b, markPaint)
+        canvas.drawLine(r - markLen, b, r, b, markPaint)
+        canvas.drawLine(r, b - markLen, r, b, markPaint)
     }
 
     private fun computeTransformMatrix(

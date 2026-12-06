@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.printme.app
 
+import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.printme.app.prefs.MaintenanceRecord
+import io.printme.app.prefs.PrintHistoryRecord
 import io.printme.app.prefs.PrintMePreferences
 import io.printme.app.render.DocumentPrintPipeline
 import io.printme.app.render.PrintSource
@@ -22,17 +27,28 @@ import io.printme.app.update.UpdateInstallResult
 import io.printme.app.usb.CanonUsbTransport
 import io.printme.app.usb.ConnectedPrinterUi
 import io.printme.app.usb.UsbPrinterMonitor
+import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
-import io.printme.canonbjl.PaperSize
-import io.printme.canonbjl.PrintMode
+import io.printme.canonbjl.InkGroup
+import io.printme.canonbjl.LayoutMode
+import io.printme.canonbjl.MaintenanceAction
+import io.printme.canonbjl.MaintenanceProtocol
 import io.printme.canonbjl.PrintOptions
-import io.printme.canonbjl.ScaleMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+enum class AppScreen {
+    HOME,
+    PREVIEW,
+    MAINTENANCE,
+    ID_CARD,
+}
 
 sealed interface UpdateUiState {
     data object Idle : UpdateUiState
@@ -55,6 +71,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     val printers: StateFlow<List<ConnectedPrinterUi>> = monitor.printers
     val jobState: StateFlow<ActivePrintJobState> = PrintJobStateHolder.state
 
+    private val _currentScreen = MutableStateFlow(AppScreen.HOME)
+    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
     private val _selectedSource = MutableStateFlow<PrintSource?>(null)
     val selectedSource: StateFlow<PrintSource?> = _selectedSource.asStateFlow()
 
@@ -63,6 +82,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             paperSize = prefs.getLastSelectedPaper(),
             printMode = prefs.getLastPrintMode(),
             safeBottomMargin = prefs.getSafeBottomMargin(true),
+            quietMode = prefs.getQuietMode(),
         ),
     )
     val options: StateFlow<PrintOptions> = _options.asStateFlow()
@@ -85,13 +105,227 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _updateUi = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUi: StateFlow<UpdateUiState> = _updateUi.asStateFlow()
 
+    private val _availableUpdateBadge = MutableStateFlow<ReleaseInfo?>(null)
+    val availableUpdateBadge: StateFlow<ReleaseInfo?> = _availableUpdateBadge.asStateFlow()
+
+    private val _autoCheckUpdates = MutableStateFlow(prefs.getAutoCheckUpdates())
+    val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+
+    private val _isBatteryUnrestricted = MutableStateFlow(checkBatteryIgnoring())
+    val isBatteryUnrestricted: StateFlow<Boolean> = _isBatteryUnrestricted.asStateFlow()
+
+    private val _maintenanceHistory = MutableStateFlow(prefs.getMaintenanceHistory())
+    val maintenanceHistory: StateFlow<List<MaintenanceRecord>> = _maintenanceHistory.asStateFlow()
+
+    private val _printHistory = MutableStateFlow(prefs.getPrintHistory())
+    val printHistory: StateFlow<List<PrintHistoryRecord>> = _printHistory.asStateFlow()
+
+    private val _deepCleanRestRemainingSec = MutableStateFlow(computeDeepCleanRemainingSec())
+    val deepCleanRestRemainingSec: StateFlow<Long> = _deepCleanRestRemainingSec.asStateFlow()
+
+    private val _protocolOverrides = MutableStateFlow<Map<String, MaintenanceProtocol>>(emptyMap())
+    val protocolOverrides: StateFlow<Map<String, MaintenanceProtocol>> = _protocolOverrides.asStateFlow()
+
+    private val _idCardFrontUri = MutableStateFlow<Uri?>(null)
+    val idCardFrontUri: StateFlow<Uri?> = _idCardFrontUri.asStateFlow()
+
+    private val _idCardBackUri = MutableStateFlow<Uri?>(null)
+    val idCardBackUri: StateFlow<Uri?> = _idCardBackUri.asStateFlow()
+
+    private var deepCleanTickerJob: Job? = null
+
     init {
         monitor.start()
+        refreshBatteryStatus()
+        startDeepCleanTickerIfNeeded()
+        observeJobCompletions()
+        observePrintersForProtocolMap()
+        maybeRunSilentUpdateCheck()
     }
 
     override fun onCleared() {
         monitor.stop()
         super.onCleared()
+    }
+
+    private fun observePrintersForProtocolMap() {
+        viewModelScope.launch {
+            monitor.printers.collect { list ->
+                if (list.isNotEmpty()) {
+                    val updated = _protocolOverrides.value.toMutableMap()
+                    var changed = false
+                    for (printer in list) {
+                        if (!updated.containsKey(printer.deviceKey)) {
+                            updated[printer.deviceKey] = prefs.getMaintenanceProtocol(printer.deviceKey)
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        _protocolOverrides.value = updated
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeJobCompletions() {
+        viewModelScope.launch {
+            var wasRunning = jobState.value.isRunning
+            var lastFinished = jobState.value.finishedMessage
+            var lastError = jobState.value.errorMessage
+            jobState.collect { st ->
+                val finishedTransition = wasRunning && !st.isRunning
+                val messageChanged = st.finishedMessage != lastFinished || st.errorMessage != lastError
+                if (finishedTransition || (!st.isRunning && messageChanged)) {
+                    refreshHistories()
+                }
+                wasRunning = st.isRunning
+                lastFinished = st.finishedMessage
+                lastError = st.errorMessage
+            }
+        }
+    }
+
+    private fun maybeRunSilentUpdateCheck() {
+        if (!AppUpdater.isSupported || !prefs.getAutoCheckUpdates()) return
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLastUpdateCheckMs() < AUTO_CHECK_INTERVAL_MS) return
+        val repo = _githubRepo.value.trim()
+        if (repo.isBlank()) return
+
+        viewModelScope.launch {
+            prefs.setLastUpdateCheckMs(now)
+            when (val res = AppUpdater.checkLatestRelease(repo, BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _availableUpdateBadge.value = res.release
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _availableUpdateBadge.value = null
+                }
+                is UpdateCheckResult.Error -> Unit
+            }
+        }
+    }
+
+    private fun checkBatteryIgnoring(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: true
+    }
+
+    fun refreshBatteryStatus() {
+        _isBatteryUnrestricted.value = checkBatteryIgnoring()
+    }
+
+    @SuppressLint("BatteryLife")
+    fun openBatteryOptimizationSettings() {
+        val requestIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${appContext.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            appContext.startActivity(requestIntent)
+            return
+        } catch (_: Exception) {
+        }
+        try {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(fallback)
+        } catch (_: Exception) {
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${appContext.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(appDetails)
+        }
+    }
+
+    fun refreshHistories() {
+        _maintenanceHistory.value = prefs.getMaintenanceHistory()
+        _printHistory.value = prefs.getPrintHistory()
+        startDeepCleanTickerIfNeeded()
+    }
+
+    fun deepCleanCount24h(): Int = prefs.getDeepCleanCountLast24h()
+
+    private fun computeDeepCleanRemainingSec(): Long {
+        val lastMs = prefs.getLastDeepCleanMs()
+        if (lastMs <= 0L) return 0L
+        val remainingMs = (lastMs + CanonMaintenance.DEEP_CLEAN_REST_MS) - System.currentTimeMillis()
+        return if (remainingMs > 0L) (remainingMs + 999L) / 1000L else 0L
+    }
+
+    private fun startDeepCleanTickerIfNeeded() {
+        val initial = computeDeepCleanRemainingSec()
+        _deepCleanRestRemainingSec.value = initial
+        if (initial <= 0L) {
+            deepCleanTickerJob?.cancel()
+            deepCleanTickerJob = null
+            return
+        }
+        if (deepCleanTickerJob?.isActive == true) return
+        deepCleanTickerJob = viewModelScope.launch {
+            while (true) {
+                val sec = computeDeepCleanRemainingSec()
+                _deepCleanRestRemainingSec.value = sec
+                if (sec <= 0L) break
+                delay(1000L)
+            }
+        }
+    }
+
+    fun getMaintenanceProtocol(printer: ConnectedPrinterUi): MaintenanceProtocol {
+        return _protocolOverrides.value[printer.deviceKey]
+            ?: prefs.getMaintenanceProtocol(printer.deviceKey)
+    }
+
+    fun setMaintenanceProtocol(printer: ConnectedPrinterUi, protocol: MaintenanceProtocol) {
+        prefs.setMaintenanceProtocol(printer.deviceKey, protocol)
+        _protocolOverrides.value = _protocolOverrides.value + (printer.deviceKey to protocol)
+    }
+
+    fun openMaintenanceScreen() {
+        refreshHistories()
+        _currentScreen.value = AppScreen.MAINTENANCE
+    }
+
+    fun openIdCardScreen() {
+        _currentScreen.value = AppScreen.ID_CARD
+    }
+
+    fun setIdCardFrontUri(uri: Uri?) {
+        _idCardFrontUri.value = uri
+    }
+
+    fun setIdCardBackUri(uri: Uri?) {
+        _idCardBackUri.value = uri
+    }
+
+    fun openIdCardPreview(
+        frontUri: Uri,
+        backUri: Uri?,
+        scalePercent: Int,
+        highContrastMono: Boolean,
+    ) {
+        _idCardFrontUri.value = frontUri
+        _idCardBackUri.value = backUri
+        selectSource(
+            PrintSource.IdCardSheet(
+                frontUri = frontUri,
+                backUri = backUri,
+                scalePercent = scalePercent,
+                highContrastMono = highContrastMono,
+            ),
+        )
+    }
+
+    fun navigateHome() {
+        if (_currentScreen.value == AppScreen.PREVIEW) {
+            closePreview()
+        } else {
+            _currentScreen.value = AppScreen.HOME
+        }
     }
 
     fun refreshPrinters() {
@@ -129,11 +363,20 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private fun selectSource(source: PrintSource) {
         PrintJobStateHolder.clearBanner()
         val activePrinter = printers.value.firstOrNull()
-        if (activePrinter != null) {
-            val defaultMargin = prefs.getSafeBottomMargin(activePrinter.effectiveProfile.defaultSafeBottomMargin)
-            _options.value = _options.value.copy(safeBottomMargin = defaultMargin)
+        val updatedOptions = _options.value.let { cur ->
+            val withPrefs = cur.copy(
+                safeBottomMargin = if (activePrinter != null) {
+                    prefs.getSafeBottomMargin(activePrinter.effectiveProfile.defaultSafeBottomMargin)
+                } else {
+                    cur.safeBottomMargin
+                },
+                quietMode = prefs.getQuietMode(),
+            )
+            if (source is PrintSource.PdfUri) withPrefs else withPrefs.copy(layoutMode = LayoutMode.SINGLE)
         }
+        _options.value = updatedOptions
         _selectedSource.value = source
+        _currentScreen.value = AppScreen.PREVIEW
         _previewPageIndex.value = 0
         _totalPages.value = 1
         regeneratePreview()
@@ -142,6 +385,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     fun closePreview() {
         _selectedSource.value = null
         _previewBitmap.value = null
+        _currentScreen.value = AppScreen.HOME
     }
 
     fun setPreviewPage(index: Int) {
@@ -158,6 +402,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         prefs.setLastSelectedPaper(next.paperSize)
         prefs.setLastPrintMode(next.printMode)
         prefs.setSafeBottomMargin(next.safeBottomMargin)
+        prefs.setQuietMode(next.quietMode)
         if (_selectedSource.value != null) {
             regeneratePreview()
         }
@@ -174,6 +419,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                     DocumentPrintPipeline.renderPreview(appContext, src, pageIdx, opts)
                 }
                 _totalPages.value = result.totalPages
+                _previewPageIndex.value = pageIdx.coerceIn(0, maxOf(0, result.totalPages - 1))
                 _previewBitmap.value = result.bitmap
             } catch (e: Exception) {
                 PrintJobStateHolder.update {
@@ -211,8 +457,47 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun cancelPrint() {
-        PrintJobForegroundService.requestCancel(appContext)
+    fun runMaintenance(
+        printer: ConnectedPrinterUi,
+        action: MaintenanceAction,
+        inkGroup: InkGroup = InkGroup.ALL,
+    ) {
+        if (!printer.hasPermission) {
+            requestUsbPermission(printer)
+            PrintJobStateHolder.update {
+                it.copy(errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งบำรุงรักษาอีกครั้ง")
+            }
+            return
+        }
+        PrintJobStateHolder.clearBanner()
+        when (action) {
+            MaintenanceAction.QUIET_MODE_ON -> {
+                _options.value = _options.value.copy(quietMode = true)
+                prefs.setQuietMode(true)
+            }
+            MaintenanceAction.QUIET_MODE_OFF -> {
+                _options.value = _options.value.copy(quietMode = false)
+                prefs.setQuietMode(false)
+            }
+            else -> Unit
+        }
+        val protocolOverride = getMaintenanceProtocol(printer)
+        PrintJobForegroundService.startMaintenance(
+            context = appContext,
+            device = printer.device,
+            profile = printer.effectiveProfile,
+            action = action,
+            inkGroup = inkGroup,
+            protocolOverride = protocolOverride,
+        )
+    }
+
+    fun cancelPrint(jobId: String? = null) {
+        PrintJobForegroundService.requestCancel(appContext, jobId)
+    }
+
+    fun clearPrintQueue() {
+        PrintJobForegroundService.clearQueue(appContext)
     }
 
     fun clearJobBanner() {
@@ -228,24 +513,38 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         if (intent == null) return
         val action = intent.action ?: return
         val type = intent.type.orEmpty()
-        val uri: Uri? = when (action) {
+        when (action) {
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                val imageUris = uris.orEmpty().filter { uri ->
+                    val resolved = type.ifBlank { appContext.contentResolver.getType(uri).orEmpty() }
+                    resolved.startsWith("image/", ignoreCase = true) ||
+                        isImageFileName(uri.toString())
+                }
+                if (imageUris.isNotEmpty()) {
+                    _idCardFrontUri.value = imageUris.getOrNull(0)
+                    _idCardBackUri.value = imageUris.getOrNull(1)
+                    _selectedSource.value = null
+                    _previewBitmap.value = null
+                    _currentScreen.value = AppScreen.ID_CARD
+                }
+            }
             Intent.ACTION_SEND -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
+                routeSingleIncomingUri(uri, type)
             }
-            Intent.ACTION_VIEW -> intent.data
-            else -> null
-        }
-        if (uri != null) {
-            val resolvedType = type.ifBlank { appContext.contentResolver.getType(uri).orEmpty() }
-            when {
-                resolvedType.contains("pdf", ignoreCase = true) ||
-                    uri.toString().endsWith(".pdf", ignoreCase = true) -> selectPdfUri(uri)
-                resolvedType.startsWith("image/", ignoreCase = true) -> selectImageUri(uri)
+            Intent.ACTION_VIEW -> {
+                routeSingleIncomingUri(intent.data, type)
             }
         }
         if (action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
@@ -253,9 +552,34 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun routeSingleIncomingUri(uri: Uri?, type: String) {
+        if (uri == null) return
+        val resolvedType = type.ifBlank { appContext.contentResolver.getType(uri).orEmpty() }
+        when {
+            resolvedType.contains("pdf", ignoreCase = true) ||
+                uri.toString().endsWith(".pdf", ignoreCase = true) -> selectPdfUri(uri)
+            resolvedType.startsWith("image/", ignoreCase = true) ||
+                isImageFileName(uri.toString()) -> selectImageUri(uri)
+        }
+    }
+
+    private fun isImageFileName(value: String): Boolean {
+        val lower = value.lowercase()
+        return lower.endsWith(".jpg") ||
+            lower.endsWith(".jpeg") ||
+            lower.endsWith(".png") ||
+            lower.endsWith(".webp") ||
+            lower.endsWith(".bmp")
+    }
+
     fun setGithubRepo(value: String) {
         _githubRepo.value = value
         prefs.setGithubRepo(value)
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        _autoCheckUpdates.value = enabled
+        prefs.setAutoCheckUpdates(enabled)
     }
 
     fun checkForUpdate(repoInput: String) {
@@ -270,9 +594,16 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             _updateUi.value = UpdateUiState.Checking
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis())
             when (val res = AppUpdater.checkLatestRelease(cleaned, BuildConfig.VERSION_NAME)) {
-                is UpdateCheckResult.UpdateAvailable -> _updateUi.value = UpdateUiState.Available(res.release)
-                is UpdateCheckResult.UpToDate -> _updateUi.value = UpdateUiState.UpToDate(res.latestTag)
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _availableUpdateBadge.value = res.release
+                    _updateUi.value = UpdateUiState.Available(res.release)
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _availableUpdateBadge.value = null
+                    _updateUi.value = UpdateUiState.UpToDate(res.latestTag)
+                }
                 is UpdateCheckResult.Error -> _updateUi.value = UpdateUiState.Message(res.message, isError = true)
             }
         }
@@ -305,5 +636,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetUpdateState() {
         _updateUi.value = UpdateUiState.Idle
+    }
+
+    companion object {
+        private const val AUTO_CHECK_INTERVAL_MS = 12 * 3600_000L
     }
 }

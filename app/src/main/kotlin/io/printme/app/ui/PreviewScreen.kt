@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import io.printme.app.render.PrintSource
 import io.printme.app.service.ActivePrintJobState
 import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
@@ -77,7 +79,8 @@ fun PreviewScreen(
     onPageChange: (Int) -> Unit,
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
     onPrint: () -> Unit,
-    onCancelPrint: () -> Unit,
+    onCancelPrint: (String?) -> Unit,
+    onClearQueue: () -> Unit,
     onDismissBanner: () -> Unit,
 ) {
     val activePrinter = printers.firstOrNull()
@@ -120,11 +123,20 @@ fun PreviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (jobState.isRunning) {
-                        OutlinedButton(
-                            onClick = onCancelPrint,
-                            modifier = Modifier.fillMaxWidth(),
+                        Button(
+                            onClick = onPrint,
+                            enabled = activePrinter != null,
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Text("ยกเลิกการพิมพ์")
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("เพิ่มเข้าคิวพิมพ์")
+                        }
+                        OutlinedButton(
+                            onClick = { onCancelPrint(jobState.activeJobId) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("ยกเลิกงานปัจจุบัน")
                         }
                     } else {
                         Button(
@@ -159,6 +171,7 @@ fun PreviewScreen(
                 jobState = jobState,
                 onCancel = onCancelPrint,
                 onDismiss = onDismissBanner,
+                onClearQueue = onClearQueue,
             )
 
             // Interactive Page Preview Box
@@ -251,6 +264,20 @@ fun PreviewScreen(
                 }
             }
 
+            // 2-Up Layout Mode for multi-page PDFs
+            if (source is PrintSource.PdfUri && (totalPages > 1 || options.layoutMode == LayoutMode.TWO_UP)) {
+                Text("การจัดหน้าต่อแผ่น (Layout)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LayoutMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = options.layoutMode == mode,
+                            onClick = { onUpdateOptions { it.copy(layoutMode = mode) } },
+                            label = { Text(mode.displayName) },
+                        )
+                    }
+                }
+            }
+
             // Layout & Rotation
             Text("การจัดวางและหมุนหน้า", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -295,14 +322,39 @@ fun PreviewScreen(
                 }
             }
 
-            if (totalPages > 1) {
+            if (source is PrintSource.PdfUri && (totalPages > 1 || options.layoutMode == LayoutMode.TWO_UP || options.pageRange.isNotBlank())) {
+                val rangeLabel = if (options.layoutMode == LayoutMode.TWO_UP) {
+                    "ระบุหน้า PDF (เว้นว่าง = พิมพ์ทั้งหมด)"
+                } else {
+                    "ระบุหน้า (เว้นว่าง = พิมพ์ทั้งหมด 1-$totalPages)"
+                }
                 OutlinedTextField(
                     value = options.pageRange,
                     onValueChange = { text -> onUpdateOptions { it.copy(pageRange = text) } },
-                    label = { Text("ระบุหน้า (เว้นว่าง = พิมพ์ทั้งหมด 1-$totalPages)") },
+                    label = { Text(rangeLabel) },
                     placeholder = { Text("เช่น 1-3, 5") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // Quiet Mode (SetSilent)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("โหมดพิมพ์เงียบ (Quiet Mode / SetSilent)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "ลดเสียงกลไกและการป้อนกระดาษระหว่างพิมพ์ (เหมาะสำหรับพิมพ์ตอนกลางคืน)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = options.quietMode,
+                    onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
                 )
             }
 

@@ -3,15 +3,19 @@ package io.printme.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,22 +23,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.printme.app.BuildConfig
 import io.printme.app.UpdateUiState
 import io.printme.app.update.AppUpdater
+import io.printme.app.update.ReleaseInfo
+import java.util.Locale
 
 @Composable
 fun UpdateDialog(
     initialRepo: String,
     uiState: UpdateUiState,
+    availableBadge: ReleaseInfo? = null,
+    autoCheckUpdates: Boolean = true,
+    onToggleAutoCheck: (Boolean) -> Unit = {},
     onCheck: (String) -> Unit,
-    onInstall: (io.printme.app.update.ReleaseInfo) -> Unit,
+    onInstall: (ReleaseInfo) -> Unit,
     onOpenInstallPermission: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var repoText by remember(initialRepo) { mutableStateOf(initialRepo) }
+    val displayState = if (uiState is UpdateUiState.Idle && availableBadge != null) {
+        UpdateUiState.Available(availableBadge)
+    } else {
+        uiState
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -75,7 +91,32 @@ fun UpdateDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    when (uiState) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                        ) {
+                            Text("เช็กอัปเดตอัตโนมัติทุก 12 ชม.", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "ตรวจแจ้งเตือนเวอร์ชันใหม่เมื่อเปิดแอป",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = autoCheckUpdates,
+                            onCheckedChange = onToggleAutoCheck,
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    when (displayState) {
                         UpdateUiState.Idle -> Unit
                         UpdateUiState.Checking -> {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -83,32 +124,56 @@ fun UpdateDialog(
                         }
                         is UpdateUiState.UpToDate -> {
                             Text(
-                                "ใช้งานเวอร์ชันล่าสุดแล้ว (${uiState.latestTag})",
+                                "ใช้งานเวอร์ชันล่าสุดแล้ว (${displayState.latestTag})",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
                         is UpdateUiState.Available -> {
+                            val release = displayState.release
+                            val sizeLabel = formatApkSize(release.apkSizeBytes)
+                            val dateLabel = release.publishedAt.take(10).takeIf { it.isNotBlank() }
+                            val metaParts = listOfNotNull(
+                                sizeLabel.takeIf { it.isNotBlank() }?.let { "ขนาด $it" },
+                                dateLabel?.let { "เผยแพร่ $it" },
+                            )
                             Text(
-                                "พบเวอร์ชันใหม่: ${uiState.release.tagName} (${uiState.release.apkName})",
+                                "พบเวอร์ชันใหม่: ${release.tagName} (${release.apkName})",
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            Text(uiState.release.notes, style = MaterialTheme.typography.bodySmall)
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    metaParts.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                if (release.sha256Url != null) {
+                                    "ความปลอดภัย: มีไฟล์ตรวจสอบ SHA-256 บน GitHub Release ระบบจะตรวจ hash ก่อนติดตั้ง"
+                                } else {
+                                    "หมายเหตุ: Release นี้ไม่พบไฟล์ .sha256 / SHA256SUMS.txt แนบมาด้วย"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (release.sha256Url != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(release.notes, style = MaterialTheme.typography.bodySmall)
                             Button(
-                                onClick = { onInstall(uiState.release) },
+                                onClick = { onInstall(release) },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("ดาวน์โหลดและติดตั้ง ${uiState.release.tagName}")
+                                Text("ดาวน์โหลดและติดตั้ง ${release.tagName}")
                             }
                         }
                         is UpdateUiState.Downloading -> {
                             Text(
-                                "กำลังดาวน์โหลด ${uiState.release.apkName} (${uiState.progress}%)",
+                                "กำลังดาวน์โหลด ${displayState.release.apkName} (${displayState.progress}%)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             LinearProgressIndicator(
-                                progress = { uiState.progress / 100f },
+                                progress = { displayState.progress / 100f },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -125,7 +190,7 @@ fun UpdateDialog(
                                 Text("เปิดหน้าตั้งค่าอนุญาตการติดตั้ง")
                             }
                             Button(
-                                onClick = { onInstall(uiState.release) },
+                                onClick = { onInstall(displayState.release) },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text("อนุญาตแล้ว — ลองติดตั้งอีกครั้ง")
@@ -133,9 +198,9 @@ fun UpdateDialog(
                         }
                         is UpdateUiState.Message -> {
                             Text(
-                                uiState.text,
+                                displayState.text,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (uiState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                color = if (displayState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                             )
                         }
                     }
@@ -146,7 +211,7 @@ fun UpdateDialog(
             if (AppUpdater.isSupported) {
                 TextButton(
                     onClick = { onCheck(repoText) },
-                    enabled = uiState !is UpdateUiState.Checking && uiState !is UpdateUiState.Downloading,
+                    enabled = displayState !is UpdateUiState.Checking && displayState !is UpdateUiState.Downloading,
                 ) {
                     Text("เช็กอัปเดต")
                 }
@@ -158,4 +223,10 @@ fun UpdateDialog(
             }
         },
     )
+}
+
+private fun formatApkSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.2f MB", mb)
 }

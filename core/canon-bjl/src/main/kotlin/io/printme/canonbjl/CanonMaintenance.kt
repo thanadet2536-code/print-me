@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.printme.canonbjl
+
+import java.io.ByteArrayOutputStream
+
+enum class MaintenanceProtocol(val id: String, val displayName: String) {
+    AUTO("auto", "อัตโนมัติตามรุ่นเครื่อง"),
+    IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
+    BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): MaintenanceProtocol = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class InkGroup(
+    val id: String,
+    val displayName: String,
+    val ivecValue: String,
+    val bjlSuffix: String,
+) {
+    ALL("all", "ทุกสี (BK + C/M/Y)", "all", "ALL"),
+    BLACK("black", "เฉพาะหมึกดำ (BK)", "black", "BLACK"),
+    COLOR("color", "เฉพาะหมึกสี (C/M/Y)", "color", "COLOR"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): InkGroup = entries.firstOrNull { it.id == id } ?: ALL
+    }
+}
+
+enum class MaintenanceAction(
+    val id: String,
+    val displayName: String,
+    val estimatedSeconds: Int,
+    val requiresPlainPaperA4: Boolean,
+    val isHeavyInkUse: Boolean,
+) {
+    NOZZLE_CHECK("nozzle_check", "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)", 35, true, false),
+    CLEAN_REGULAR("clean_regular", "ล้างหัวพิมพ์ปกติ (Standard Cleaning)", 65, false, false),
+    CLEAN_DEEP("clean_deep", "ล้างหัวพิมพ์ขั้นลึก (Deep Cleaning)", 150, false, true),
+    ROLLER_CLEAN("roller_clean", "ล้างลูกยางดึงกระดาษ (Roller Cleaning)", 90, true, false),
+    BOTTOM_PLATE_CLEAN("bottom_plate_clean", "เช็ดคราบหมึกแผ่นรอง (Bottom Plate Cleaning)", 90, true, false),
+    QUIET_MODE_ON("quiet_on", "เปิดโหมดพิมพ์เงียบ (Quiet Mode ON)", 5, false, false),
+    QUIET_MODE_OFF("quiet_off", "ปิดโหมดพิมพ์เงียบ (Quiet Mode OFF)", 5, false, false),
+    STATUS_REFRESH("status_refresh", "อ่านสถานะและระดับหมึกสด", 5, false, false),
+    ;
+
+    companion object {
+        fun fromId(id: String?): MaintenanceAction = entries.firstOrNull { it.id == id } ?: STATUS_REFRESH
+    }
+}
+
+data class HardwareGuideEntry(
+    val codeOrSignal: String,
+    val title: String,
+    val stepsThai: String,
+)
+
+data class HardwareMaintenanceGuide(
+    val familyTitle: String,
+    val inkNoteThai: String,
+    val entries: List<HardwareGuideEntry>,
+)
+
+/**
+ * Dual-protocol Canon maintenance command builder (`IVEC_XML` / `cmdtocanonij3` and
+ * `BJL_CLASSIC` / `cmdtocanonij2`) plus Thai physical-button cheat sheets.
+ */
+object CanonMaintenance {
+    const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
+
+    private val IVEC_PIDS = setOf(0x183A, 0x1839, 0x183B)
+    private val IVEC_MODEL_REGEX = Regex("G[1234]010|G[1234]0[267]0|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
+    private val IVEC_MAINTENANCE_ACTIONS = setOf(
+        MaintenanceAction.NOZZLE_CHECK,
+        MaintenanceAction.CLEAN_REGULAR,
+        MaintenanceAction.CLEAN_DEEP,
+    )
+    private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
+
+    fun resolveProtocol(
+        profile: CanonModelProfile,
+        productId: Int = 0,
+        modelName: String = "",
+        override: MaintenanceProtocol = MaintenanceProtocol.AUTO,
+    ): MaintenanceProtocol {
+        if (override != MaintenanceProtocol.AUTO) return override
+        return if (
+            productId in IVEC_PIDS ||
+            profile == CanonModelProfile.E3100 ||
+            IVEC_MODEL_REGEX.containsMatchIn(modelName)
+        ) {
+            MaintenanceProtocol.IVEC_XML
+        } else {
+            MaintenanceProtocol.BJL_CLASSIC
+        }
+    }
+
+    fun buildPayload(
+        action: MaintenanceAction,
+        inkGroup: InkGroup = InkGroup.ALL,
+        resolvedProtocol: MaintenanceProtocol,
+        jobId: String = "00000001",
+    ): ByteArray {
+        if (action == MaintenanceAction.STATUS_REFRESH) {
+            return IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+        }
+
+        val effectiveProtocol = if (resolvedProtocol == MaintenanceProtocol.AUTO) {
+            MaintenanceProtocol.BJL_CLASSIC
+        } else {
+            resolvedProtocol
+        }
+
+        val out = ByteArrayOutputStream()
+        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML && action in IVEC_MAINTENANCE_ACTIONS) {
+            val startXml =
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description></ivec:param_set></ivec:contents></cmd>"""
+            val startBytes = startXml.toByteArray(Charsets.US_ASCII)
+            val nulPadding = ByteArray(startBytes.size)
+            val opXml = when (action) {
+                MaintenanceAction.NOZZLE_CHECK ->
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>TestPrint</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>nozzle_check</ivec:type><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                MaintenanceAction.CLEAN_REGULAR,
+                MaintenanceAction.CLEAN_DEEP,
+                -> {
+                    val cleanType = if (action == MaintenanceAction.CLEAN_DEEP) "deep" else "regular"
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>Cleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:inkgroup>${inkGroup.ivecValue}</ivec:inkgroup><ivec:type>$cleanType</ivec:type><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                }
+                else -> ""
+            }
+            val endXml =
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>EndJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+
+            out.write(startBytes)
+            out.write(nulPadding)
+            out.write(opXml.toByteArray(Charsets.US_ASCII))
+            out.write(endXml.toByteArray(Charsets.US_ASCII))
+            return out.toByteArray()
+        }
+
+        val bjlBody = when (action) {
+            MaintenanceAction.NOZZLE_CHECK -> "@TestPrint=NozzleCheck"
+            MaintenanceAction.CLEAN_REGULAR -> "@Cleaning=1${inkGroup.bjlSuffix}"
+            MaintenanceAction.CLEAN_DEEP -> "@Cleaning=2${inkGroup.bjlSuffix}"
+            MaintenanceAction.ROLLER_CLEAN -> "@RollerCleaning=1"
+            MaintenanceAction.BOTTOM_PLATE_CLEAN -> "@BottomPlateCleaning=1"
+            MaintenanceAction.QUIET_MODE_ON -> "ControlMode=Common\nSetSilent=ON"
+            MaintenanceAction.QUIET_MODE_OFF -> "ControlMode=Common\nSetSilent=OFF"
+            MaintenanceAction.STATUS_REFRESH -> ""
+        }
+
+        out.write(IvecCommands.START_JOB_V1.toByteArray(Charsets.US_ASCII))
+        out.write(IvecCommands.MODE_SHIFT_V1.toByteArray(Charsets.US_ASCII))
+        out.write(BJL_CONTROL_HEADER)
+        out.write("BJLSTART\n$bjlBody\nBJLEND\n".toByteArray(Charsets.US_ASCII))
+        out.write(IvecCommands.END_JOB_V1.toByteArray(Charsets.US_ASCII))
+        return out.toByteArray()
+    }
+
+    fun guideFor(
+        profile: CanonModelProfile,
+        productId: Int = 0,
+        modelName: String = "",
+    ): HardwareMaintenanceGuide {
+        val isG2010OrLcdFamily = productId in IVEC_PIDS ||
+            profile == CanonModelProfile.E3100 ||
+            IVEC_MODEL_REGEX.containsMatchIn(modelName)
+
+        if (isG2010OrLcdFamily) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Canon PIXMA G2010 / G1010 / G3010 / G4010 / E3100 (จอ LCD 1 หลัก)",
+                inkNoteThai = "หมายเหตุหมึก MegaTank (CISS): เครื่องตระกูล G1010/G2010/G3010 ไม่มีเซนเซอร์ลูกลอยวัดน้ำหมึกจริง ค่าที่อ่านทาง USB มาจากตัวนับหยดหมึกซอฟต์แวร์ กรุณาสังเกตระดับน้ำหมึกผ่านช่องใสหน้าแทงก์โดยตรงและเติมหมึกก่อนถึงขีดล่าง หากไฟเตือนหมึกหมด (E16 / 1688) หลังเติมเต็มแล้ว ให้กดปุ่ม Stop/Cancel ค้าง 5 วินาที (สำหรับรุ่น E3100/TS3100 ใช้ตลับหมึก PG-47 / CL-57)",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 1",
+                        title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)",
+                        stepsThai = "ใส่กระดาษ A4 ธรรมดา 1 แผ่น -> กดปุ่มเครื่องมือ (รูปคีม/ไขควง) ซ้ำจนจอขึ้นเลข 1 -> กดปุ่ม Black หรือ Color เพื่อพิมพ์",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 2",
+                        title = "ล้างหัวพิมพ์ปกติ (Head Cleaning)",
+                        stepsThai = "กดปุ่มเครื่องมือซ้ำจนจอขึ้นเลข 2 -> กดปุ่ม Black หรือ Color (ใช้เวลา ~1 นาที รอจนไฟ Power นิ่งสนิท)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 3",
+                        title = "ล้างหัวพิมพ์ขั้นลึก (Deep Cleaning)",
+                        stepsThai = "กดปุ่มเครื่องมือซ้ำจนจอขึ้นเลข 3 -> กดปุ่ม Black หรือ Color (ใช้น้ำหมึกสูง ควรพักหัวพิมพ์ 10 นาทีหลังทำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 4 / 5",
+                        title = "ปรับแนวหัวพิมพ์ (Print Head Alignment)",
+                        stepsThai = "ใส่กระดาษ A4 -> กดปุ่มเครื่องมือจนขึ้นเลข 4 เพื่อพิมพ์แผ่นปรับแนว (รุ่นมีสแกนเนอร์ให้นำแผ่นคว่ำบนกระจกแล้วกดเลข 5 หรือปุ่ม Color/Black ตามคู่มือรุ่น)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 6",
+                        title = "ล้างลูกยางดึงกระดาษ (Roller Cleaning)",
+                        stepsThai = "นำกระดาษออกจากถาดหลังทั้งหมด -> กดปุ่มเครื่องมือจนขึ้นเลข 6 -> กด Black/Color (รอบแรกหมุนเปล่า จากนั้นใส่ A4 1 แผ่นแล้วทำซ้ำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 7",
+                        title = "เช็ดคราบหมึกแผ่นรอง (Bottom Plate Cleaning)",
+                        stepsThai = "พับกระดาษ A4 ครึ่งแผ่นตามขวางแล้วคลี่ออก วางด้านพับคว่ำลงในถาดหลัง -> กดปุ่มเครื่องมือจนขึ้นเลข 7 -> กด Black/Color",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 8 / Stop 5 วิ",
+                        title = "รีเซ็ตตัวนับระดับหมึก (Ink Counter Reset)",
+                        stepsThai = "หลังเติมหมึกจนเต็มขีดบนแล้ว หากหน้าจอขึ้น E16 หรือ Support Code 1688 ให้กดปุ่ม Stop/Cancel ค้างไว้อย่างน้อย 5 วินาที หรือใช้เมนูเลข 8 ตามรุ่น",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 10",
+                        title = "ไล่อากาศสายหมึก (Ink Flush / System Cleaning)",
+                        stepsThai = "ใช้เมื่อสายหมึกมีฟองอากาศหรือหมึกขาดช่วงรุนแรง กดปุ่มเครื่องมือจนขึ้นเลข 10 -> กด Black/Color (ใช้เวลา ~10 นาทีและเปลืองหมึกมาก ห้ามถอดปลั๊กระหว่างทำ)",
+                    ),
+                ),
+            )
+        }
+
+        val isMegaTankBlinkFamily = profile == CanonModelProfile.G2000_G2010 ||
+            productId in setOf(0x1795, 0x1796, 0x181D, 0x1794) ||
+            Regex("G[1234]00\\d", RegexOption.IGNORE_CASE).containsMatchIn(modelName)
+
+        if (isMegaTankBlinkFamily) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Canon PIXMA G2000 / G1000 / G3000 / G4000 (ไม่มีจอ — นับไฟสีส้ม Alarm)",
+                inkNoteThai = "หมายเหตุหมึก MegaTank (CISS): รุ่น G1000/G2000/G3000 ไม่มีเซนเซอร์ลูกลอยในแทงก์ ค่าจากคอมพิวเตอร์/แอปเป็นตัวนับหยดหมึก จึงอาจขึ้น 100% หรือไม่ทราบค่า (UK) ให้ตรวจระดับหมึกจริงจากช่องใสหน้าเครื่องเสมอและเติมก่อนถึงขีดล่าง หากไฟส้มเตือนหมึกหมดหลังเติมแล้ว ให้กดปุ่ม Stop/Cancel ค้าง 5 วินาที",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 1 ครั้ง",
+                        title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)",
+                        stepsThai = "ใส่กระดาษ A4 1 แผ่น -> กดปุ่ม Stop/Cancel ค้างไว้จนไฟ Alarm สีส้มกระพริบ 1 ครั้ง แล้วปล่อยนิ้วทันที",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 2 ครั้ง",
+                        title = "ล้างหัวพิมพ์ปกติ (Head Cleaning)",
+                        stepsThai = "กดปุ่ม Stop/Cancel ค้างไว้จนไฟ Alarm สีส้มกระพริบ 2 ครั้ง แล้วปล่อยนิ้ว (รอจนไฟ Power หยุดกระพริบ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 3 ครั้ง",
+                        title = "ล้างหัวพิมพ์ขั้นลึก (Deep Cleaning)",
+                        stepsThai = "กดปุ่ม Stop/Cancel ค้างไว้จนไฟ Alarm สีส้มกระพริบ 3 ครั้ง แล้วปล่อยนิ้ว (ควรพักหัวพิมพ์อย่างน้อย 10 นาทีหลังทำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 4 ครั้ง",
+                        title = "ปรับแนวหัวพิมพ์ (Print Head Alignment)",
+                        stepsThai = "ใส่กระดาษ A4 -> กดปุ่ม Stop/Cancel ค้างไว้จนไฟ Alarm สีส้มกระพริบ 4 ครั้ง แล้วปล่อยนิ้ว",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 5 ครั้ง",
+                        title = "ไล่อากาศสายหมึก (Ink Flush / System Cleaning)",
+                        stepsThai = "ใช้เฉพาะเมื่อมีฟองอากาศในท่อหมึกมาก -> กดปุ่ม Stop/Cancel ค้างไว้จนไฟ Alarm สีส้มกระพริบ 5 ครั้ง แล้วปล่อยนิ้ว (ใช้เวลา ~6–10 นาทีและใช้หมึกสูงมาก)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 7 ครั้ง",
+                        title = "เช็ดคราบหมึกแผ่นรอง (Bottom Plate Cleaning)",
+                        stepsThai = "พับกระดาษ A4 ครึ่งแผ่นแล้วคลี่ออก ใส่ในถาดหลัง -> กดปุ่ม Stop/Cancel ค้างจนไฟ Alarm สีส้มกระพริบ 7 ครั้ง แล้วปล่อยนิ้ว",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระพริบ 8 ครั้ง",
+                        title = "ล้างลูกยางดึงกระดาษ (Roller Cleaning)",
+                        stepsThai = "นำกระดาษออกจากถาดให้หมด -> กดปุ่ม Stop/Cancel ค้างจนไฟ Alarm สีส้มกระพริบ 8 ครั้ง แล้วปล่อยนิ้ว (รอบสองใส่ A4 1 แผ่นแล้วทำซ้ำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กด Stop ค้าง 5 วินาที",
+                        title = "รีเซ็ตตัวนับระดับหมึก (Ink Counter Reset)",
+                        stepsThai = "เมื่อไฟส้มเตือนหมึกหมดหรือ Support Code 1688 หลังเติมแทงก์แล้ว ให้กดปุ่ม Stop/Cancel ค้างไว้ 5 วินาทีขึ้นไปจนเครื่องเริ่มทำงานต่อ",
+                    ),
+                ),
+            )
+        }
+
+        val isMp287Family = profile == CanonModelProfile.MP287 ||
+            productId == 0x1746 ||
+            Regex("MP28\\d", RegexOption.IGNORE_CASE).containsMatchIn(modelName)
+
+        if (isMp287Family) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Canon PIXMA MP287 / MP280 (จอ LED 7-Segment ตัวอักษร)",
+                inkNoteThai = "หมายเหตุตลับหมึก (PG-810 ดำ / CL-811 สี หรือรุ่นต่อแทงก์เสริม): หากเติมหมึกใส่ตลับเดิมแล้วขึ้นรหัส E13 หรือ E16 (Support Code 1686/1688) ให้กดปุ่ม Stop/Reset ค้างไว้ 5 วินาทีเพื่อปิดตัวนับหมึกและใช้งานต่อ",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร A",
+                        title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)",
+                        stepsThai = "ใส่กระดาษ A4 1 แผ่น -> กดปุ่มเครื่องมือ (รูปคีม/ไขควง) ซ้ำจนหน้าจอขึ้นตัว A -> กดปุ่ม Color หรือ Black",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร H",
+                        title = "ล้างหัวพิมพ์ปกติ (Head Cleaning)",
+                        stepsThai = "กดปุ่มเครื่องมือซ้ำจนหน้าจอขึ้นตัว H -> กดปุ่ม Color หรือ Black แล้วรอจนไฟทำงานนิ่ง",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร Y",
+                        title = "ล้างหัวพิมพ์ขั้นลึก (Deep Cleaning)",
+                        stepsThai = "กดปุ่มเครื่องมือซ้ำจนหน้าจอขึ้นตัว Y -> กดปุ่ม Color หรือ Black (เปลืองหมึก ควรพักหัวพิมพ์ 10 นาทีหลังทำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร U",
+                        title = "ล้างลูกยางดึงกระดาษ (Roller Cleaning)",
+                        stepsThai = "นำกระดาษออกจากถาดก่อน -> กดปุ่มเครื่องมือจนขึ้นตัว U -> กด Black/Color (รอบที่สองใส่ A4 1 แผ่นแล้วทำซ้ำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร L",
+                        title = "เช็ดคราบหมึกแผ่นรอง (Bottom Plate Cleaning)",
+                        stepsThai = "พับกระดาษ A4 ครึ่งแผ่นแล้วคลี่ออก ใส่ถาดหลัง -> กดปุ่มเครื่องมือจนขึ้นตัว L -> กด Black/Color",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กด Stop ค้าง 5 วิ",
+                        title = "รีเซ็ตตัวนับตลับหมึก (E13 / E16)",
+                        stepsThai = "เมื่อจอขึ้น E13 หรือ E16 หลังเติมหมึกในตลับเดิม ให้กดปุ่ม Stop/Reset ค้างไว้ 5 วินาทีจนตัวเครื่องปล่อยล็อก",
+                    ),
+                ),
+            )
+        }
+
+        return HardwareMaintenanceGuide(
+            familyTitle = "Canon PIXMA (iP2700 / MP230 / MG2400 / MG2500 / MG2900 / E470)",
+            inkNoteThai = "หมายเหตุตลับหมึก: สำหรับรุ่นตลับหมึกแยกหรือรุ่นติดแทงก์เสริม หากเครื่องหยุดพิมพ์จากตัวนับหมึก (Support Code 1686 / 1688) หลังเติมหมึกแล้ว ให้กดปุ่ม Stop/Resume ค้างไว้ 5 วินาทีเพื่อรีเซ็ตตัวนับและพิมพ์ต่อ (ตรวจระดับหมึกด้วยสายตาเสมอเพื่อป้องกันหัวพิมพ์ไหม้)",
+            entries = listOf(
+                HardwareGuideEntry(
+                    codeOrSignal = "กระพริบ 1 ครั้ง",
+                    title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)",
+                    stepsThai = "ใส่กระดาษ A4 1 แผ่น -> กดปุ่ม Stop/Resume ค้างไว้จนไฟ Alarm/Power กระพริบ 1 ครั้ง แล้วปล่อยนิ้ว",
+                ),
+                HardwareGuideEntry(
+                    codeOrSignal = "กระพริบ 2 ครั้ง",
+                    title = "ล้างหัวพิมพ์ปกติ (Head Cleaning)",
+                    stepsThai = "กดปุ่ม Stop/Resume ค้างไว้จนไฟกระพริบ 2 ครั้ง แล้วปล่อยนิ้ว รอจนเครื่องหยุดทำงาน",
+                ),
+                HardwareGuideEntry(
+                    codeOrSignal = "กระพริบ 3 ครั้ง",
+                    title = "ล้างหัวพิมพ์ขั้นลึก (Deep Cleaning)",
+                    stepsThai = "กดปุ่ม Stop/Resume ค้างไว้จนไฟกระพริบ 3 ครั้ง แล้วปล่อยนิ้ว (ควรพักเครื่องอย่างน้อย 10 นาทีหลังทำ)",
+                ),
+                HardwareGuideEntry(
+                    codeOrSignal = "กระพริบ 7 ครั้ง",
+                    title = "เช็ดคราบหมึกแผ่นรอง (Bottom Plate Cleaning)",
+                    stepsThai = "พับกระดาษ A4 ครึ่งแผ่นแล้วคลี่ออก วางในถาดป้อนกระดาษ -> กดปุ่ม Stop/Resume ค้างจนไฟกระพริบ 7 ครั้ง แล้วปล่อย",
+                ),
+                HardwareGuideEntry(
+                    codeOrSignal = "กระพริบ 8 ครั้ง",
+                    title = "ล้างลูกยางดึงกระดาษ (Roller Cleaning)",
+                    stepsThai = "นำกระดาษออกจากถาด -> กดปุ่ม Stop/Resume ค้างจนไฟกระพริบ 8 ครั้ง แล้วปล่อย (ทำรอบที่สองโดยใส่ A4 1 แผ่น)",
+                ),
+                HardwareGuideEntry(
+                    codeOrSignal = "กด Stop ค้าง 5 วิ",
+                    title = "ข้าม/รีเซ็ตการเตือนหมึกหมด (1686 / 1688)",
+                    stepsThai = "กดปุ่ม Stop/Resume ค้างไว้อย่างน้อย 5 วินาทีเมื่อเครื่องเตือนหมึกหมดหลังจากเติมหมึกในตลับเดิมเรียบร้อยแล้ว",
+                ),
+            ),
+        )
+    }
+}
