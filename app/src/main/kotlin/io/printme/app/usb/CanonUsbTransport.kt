@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.printme.app.usb
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
+import io.printme.canonbjl.CanonModelDetector
+import io.printme.canonbjl.CanonPrinterStatus
+import io.printme.canonbjl.DetectedPrinterInfo
+import io.printme.canonbjl.IvecCommands
+import io.printme.canonbjl.IvecStatusFeed
+import java.io.Closeable
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+class JobCancelledException : IOException("ผู้ใช้ยกเลิกงานพิมพ์")
+
+data class UsbInterfaceReport(
+    val interfaceId: Int,
+    val interfaceClass: Int,
+    val interfaceSubclass: Int,
+    val interfaceProtocol: Int,
+    val hasOutBulk: Boolean,
+    val hasInBulk: Boolean,
+)
+
+/**
+ * Direct USB OTG transport for Canon printer-class interfaces (Class 7, Subclass 1).
+ * Uses queued UsbRequest direct ByteBuffers instead of bulkTransfer() for page streams so
+ * print-head pauses never drop or corrupt partial chunks.
+ */
+class CanonUsbTransport private constructor(
+    val device: UsbDevice,
+    private val conn: UsbDeviceConnection,
+    private val iface: UsbInterface,
+    private val epOut: UsbEndpoint,
+    private val epIn: UsbEndpoint?,
+    private val usbManager: UsbManager,
+) : Closeable {
+
+    private val feed = IvecStatusFeed()
+
+    @Volatile
+    var lastStatus: CanonPrinterStatus? = null
+        private set
+
+    @Volatile
+    private var lastStatusAtMs: Long = 0L
+
+    @Volatile
+    private var reading = false
+    private var statusThread: Thread? = null
+    private var syncLatch: CountDownLatch? = null
+    private var outReq: UsbRequest? = null
+
+    var onStatus: ((CanonPrinterStatus) -> Unit)? = null
+
+    fun readDeviceId(): String {
+        val buf = ByteArray(1024)
+        val index = (iface.id shl 8) or iface.alternateSetting
+        var n = conn.controlTransfer(0xA1, 0, 0, index, buf, buf.size, 5000)
+        if (n < 2 && device.configurationCount > 0) {
+            val cfgId = device.getConfiguration(0).id
+            n = conn.controlTransfer(0xA1, 0, cfgId, index, buf, buf.size, 5000)
+        }
+        if (n < 2) return ""
+        var len = ((buf[0].toInt() and 0xFF) shl 8) or (buf[1].toInt() and 0xFF)
+        if (len > n || len < 2) len = n
+        return String(buf, 2, len - 2, Charsets.ISO_8859_1).trim('\u0000', ' ')
+    }
+
+    fun softReset() {
+        conn.controlTransfer(0x21, 2, 0, iface.id, null, 0, 5000)
+    }
+
+    fun startStatusReader() {
+        val inEp = epIn ?: return
+        if (reading) return
+        reading = true
+        statusThread = Thread({
+            val buf = ByteArray(maxOf(inEp.maxPacketSize, 4096))
+            while (reading) {
+                val n = try {
+                    conn.bulkTransfer(inEp, buf, buf.size, 500)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (n > 0) {
+                    val statuses = feed.feed(buf, n)
+                    for (st in statuses) {
+                        lastStatus = st
+                        lastStatusAtMs = System.currentTimeMillis()
+                        syncLatch?.countDown()
+                        onStatus?.invoke(st)
+                    }
+                } else {
+                    try {
+                        Thread.sleep(150)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }, "printme-usb-status").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun stopStatusReader() {
+        reading = false
+        statusThread?.join(1500)
+        statusThread = null
+    }
+
+    fun requestStatus() {
+        val bytes = IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+        conn.bulkTransfer(epOut, bytes, bytes.size, 2000)
+    }
+
+    /**
+     * Waits briefly for an IVEC XML acknowledgement after StartJob / ModeShift / EndJob.
+     * Returns immediately if the printer replies; falls through gracefully after timeout
+     * on older models that do not emit intermediate IVEC replies.
+     */
+    fun awaitSync(stage: String, timeoutMs: Long = 1200L) {
+        if (epIn == null) return
+        val latch = CountDownLatch(1)
+        syncLatch = latch
+        if (reading) {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } else {
+            val buf = ByteArray(maxOf(epIn.maxPacketSize, 4096))
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                val n = conn.bulkTransfer(epIn, buf, buf.size, 350)
+                if (n > 0) {
+                    val parsed = feed.feed(buf, n)
+                    if (parsed.isNotEmpty()) {
+                        lastStatus = parsed.last()
+                        lastStatusAtMs = System.currentTimeMillis()
+                        parsed.forEach { onStatus?.invoke(it) }
+                        break
+                    }
+                }
+            }
+        }
+        syncLatch = null
+    }
+
+    fun ensureListening() {
+        if (epIn == null) return
+        val before = lastStatusAtMs
+        requestStatus()
+        if (reading) {
+            repeat(10) {
+                if (lastStatusAtMs != before) return
+                Thread.sleep(80)
+            }
+        } else {
+            val buf = ByteArray(maxOf(epIn.maxPacketSize, 4096))
+            repeat(2) {
+                val n = conn.bulkTransfer(epIn, buf, buf.size, 400)
+                if (n > 0) {
+                    val parsed = feed.feed(buf, n)
+                    if (parsed.isNotEmpty()) {
+                        lastStatus = parsed.last()
+                        return
+                    }
+                }
+            }
+        }
+        softReset()
+    }
+
+    fun cancelOnPrinter() {
+        try {
+            softReset()
+            val bytes = IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
+            conn.bulkTransfer(epOut, bytes, bytes.size, 3000)
+            Thread.sleep(1200)
+            softReset()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun outputStream(cancelled: () -> Boolean): OutputStream = object : OutputStream() {
+        private val chunkSize = 16384
+        private val directBuf = ByteBuffer.allocateDirect(chunkSize)
+
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            var pos = off
+            val end = off + len
+            while (pos < end) {
+                if (cancelled()) throw JobCancelledException()
+                val count = minOf(chunkSize, end - pos)
+                directBuf.clear()
+                directBuf.put(b, pos, count)
+                directBuf.flip()
+                pos += transferBuffer(directBuf, cancelled)
+            }
+        }
+    }
+
+    private fun transferBuffer(buf: ByteBuffer, cancelled: () -> Boolean): Int {
+        val req = outReq ?: UsbRequest().also {
+            if (!it.initialize(conn, epOut)) {
+                throw IOException("ไม่สามารถเตรียมช่องส่งข้อมูล USB ได้")
+            }
+            outReq = it
+        }
+        val expected = buf.remaining()
+        if (!req.queue(buf)) {
+            throw IOException("เครื่องพิมพ์หลุดการเชื่อมต่อระหว่างส่งข้อมูล")
+        }
+        while (true) {
+            val completed = try {
+                conn.requestWait(1000)
+            } catch (_: TimeoutException) {
+                null
+            }
+            if (completed === req) {
+                val sent = buf.position()
+                return if (sent in 1..expected) sent else expected
+            }
+            if (completed == null) {
+                if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                    req.cancel()
+                    throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+                }
+                if (cancelled()) {
+                    req.cancel()
+                    try {
+                        conn.requestWait(1500)
+                    } catch (_: TimeoutException) {
+                    }
+                    throw JobCancelledException()
+                }
+            }
+        }
+    }
+
+    override fun close() {
+        stopStatusReader()
+        try {
+            outReq?.close()
+        } catch (_: Exception) {
+        }
+        outReq = null
+        try {
+            conn.releaseInterface(iface)
+        } catch (_: Exception) {
+        }
+        try {
+            conn.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        const val ACTION_USB_PERMISSION = "io.printme.app.USB_PERMISSION"
+
+        fun usbManager(context: Context): UsbManager =
+            context.getSystemService(Context.USB_SERVICE) as UsbManager
+
+        fun findPrinterInterface(device: UsbDevice): UsbInterface? {
+            var best: UsbInterface? = null
+            for (i in 0 until device.interfaceCount) {
+                val iface = device.getInterface(i)
+                if (iface.interfaceClass != UsbConstants.USB_CLASS_PRINTER) continue
+                if (iface.interfaceSubclass != 1) continue
+                // Skip IPP-over-USB protocol 4 if a standard bulk interface (1 or 2) exists,
+                // unless protocol 4 is the only printer interface available.
+                if (best == null) {
+                    best = iface
+                } else {
+                    val bestScore = interfaceScore(best.interfaceProtocol)
+                    val curScore = interfaceScore(iface.interfaceProtocol)
+                    if (curScore > bestScore) best = iface
+                }
+            }
+            return best
+        }
+
+        private fun interfaceScore(protocol: Int): Int = when (protocol) {
+            2 -> 3 // Bi-directional IEEE-1284.4/USB Printer (preferred)
+            1 -> 2 // Uni-directional
+            4 -> 1 // IPP-over-USB
+            else -> 0
+        }
+
+        fun inspectInterfaces(device: UsbDevice): List<UsbInterfaceReport> =
+            (0 until device.interfaceCount).map { idx ->
+                val iface = device.getInterface(idx)
+                var hasOut = false
+                var hasIn = false
+                for (eIdx in 0 until iface.endpointCount) {
+                    val ep = iface.getEndpoint(eIdx)
+                    if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                        if (ep.direction == UsbConstants.USB_DIR_OUT) hasOut = true
+                        if (ep.direction == UsbConstants.USB_DIR_IN) hasIn = true
+                    }
+                }
+                UsbInterfaceReport(
+                    interfaceId = iface.id,
+                    interfaceClass = iface.interfaceClass,
+                    interfaceSubclass = iface.interfaceSubclass,
+                    interfaceProtocol = iface.interfaceProtocol,
+                    hasOutBulk = hasOut,
+                    hasInBulk = hasIn,
+                )
+            }
+
+        fun isSupportedUsbPrinter(device: UsbDevice): Boolean =
+            findPrinterInterface(device) != null &&
+                (device.vendorId == CanonModelDetector.CANON_VENDOR_ID || findPrinterInterface(device) != null)
+
+        fun listConnectedPrinters(context: Context): List<UsbDevice> =
+            usbManager(context).deviceList.values
+                .filter { findPrinterInterface(it) != null }
+                .sortedBy { it.deviceName }
+
+        fun requestPermission(context: Context, device: UsbDevice) {
+            val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                device.deviceId,
+                intent,
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            usbManager(context).requestPermission(device, pi)
+        }
+
+        fun open(context: Context, device: UsbDevice): CanonUsbTransport {
+            val mgr = usbManager(context)
+            if (!mgr.hasPermission(device)) {
+                throw IOException("ยังไม่ได้รับอนุญาตเข้าถึงอุปกรณ์ USB")
+            }
+            val iface = findPrinterInterface(device)
+                ?: throw IOException("ไม่พบ USB Printer Class Interface (Class 7)")
+            var outEp: UsbEndpoint? = null
+            var inEp: UsbEndpoint? = null
+            for (i in 0 until iface.endpointCount) {
+                val ep = iface.getEndpoint(i)
+                if (ep.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
+                if (ep.direction == UsbConstants.USB_DIR_OUT && outEp == null) outEp = ep
+                if (ep.direction == UsbConstants.USB_DIR_IN && inEp == null) inEp = ep
+            }
+            val bulkOut = outEp ?: throw IOException("ไม่พบ Bulk OUT Endpoint บนเครื่องพิมพ์")
+            val conn = mgr.openDevice(device) ?: throw IOException("ไม่สามารถเปิดการเชื่อมต่อ USB ได้")
+            if (!conn.claimInterface(iface, true)) {
+                conn.close()
+                throw IOException("ไม่สามารถ Claim USB Printer Interface ได้")
+            }
+            return CanonUsbTransport(device, conn, iface, bulkOut, inEp, mgr)
+        }
+
+        fun probePrinterInfo(context: Context, device: UsbDevice): Pair<DetectedPrinterInfo, List<UsbInterfaceReport>> {
+            val ifaces = inspectInterfaces(device)
+            val mgr = usbManager(context)
+            var rawDevId = ""
+            if (mgr.hasPermission(device)) {
+                try {
+                    open(context, device).use { transport ->
+                        rawDevId = transport.readDeviceId()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            val detected = CanonModelDetector.detect(
+                vendorId = device.vendorId,
+                productId = device.productId,
+                deviceId = rawDevId,
+                fallbackProductName = device.productName.orEmpty(),
+            )
+            return detected to ifaces
+        }
+    }
+}

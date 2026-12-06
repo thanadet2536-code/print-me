@@ -1,0 +1,38 @@
+name: Printer Compatibility Report
+description: Report test results or request support for a Canon USB printer model
+title: "[Printer]: "
+labels: ["printer-compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **PRIVACY WARNING:** Never attach personal PDFs, ID cards, invoices, receipts, or photos of private documents to this public issue! Only attach Diagnostics text or test-page results.
+  - type: input
+    id: model
+    attributes:
+      label: Printer Model
+      placeholder: "e.g., Canon PIXMA MP287 / G2010 / G2000"
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version & Phone Model
+      placeholder: "e.g., Android 15 (Pixel / Samsung / Xiaomi)"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: PrintMe USB Diagnostics Output
+      description: Open PrintMe -> USB Diagnostics -> Copy and paste here (no personal documents!).
+      placeholder: "VID: 0x04A9, PID: 0x1746\nDevice ID: MFG:Canon;CMD:..."
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Did the test page print, stop halfway, show an alert, or cut off at the bottom margin?
+    validations:
+      required: true

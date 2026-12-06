@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.printme.app.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.printme.app.render.PrintSource
+import io.printme.app.service.ActivePrintJobState
+import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.canonbjl.PaperSize
+import io.printme.canonbjl.PrintMode
+import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.ScaleMode
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PreviewScreen(
+    source: PrintSource,
+    options: PrintOptions,
+    previewBitmap: Bitmap?,
+    previewLoading: Boolean,
+    pageIndex: Int,
+    totalPages: Int,
+    printers: List<ConnectedPrinterUi>,
+    jobState: ActivePrintJobState,
+    onBack: () -> Unit,
+    onPageChange: (Int) -> Unit,
+    onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
+    onPrint: () -> Unit,
+    onCancelPrint: () -> Unit,
+    onDismissBanner: () -> Unit,
+) {
+    val activePrinter = printers.firstOrNull()
+    val paperRatio = options.paperSize.widthPt.toFloat() / options.paperSize.heightPt.toFloat()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            source.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            activePrinter?.let { "${it.detected.modelName} (${it.effectiveProfile.displayName})" }
+                                ?: "ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ USB",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (activePrinter != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (jobState.isRunning) {
+                        OutlinedButton(
+                            onClick = onCancelPrint,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("ยกเลิกการพิมพ์")
+                        }
+                    } else {
+                        Button(
+                            onClick = onPrint,
+                            enabled = activePrinter != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Print, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when {
+                                    activePrinter == null -> "เสียบสาย USB เครื่องพิมพ์ก่อน"
+                                    !activePrinter.hasPermission -> "ขอสิทธิ์ USB และสั่งพิมพ์"
+                                    else -> "สั่งพิมพ์ผ่าน USB"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            JobStatusBanner(
+                jobState = jobState,
+                onCancel = onCancelPrint,
+                onDismiss = onDismissBanner,
+            )
+
+            // Interactive Page Preview Box
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFE9EDF2))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .aspectRatio(paperRatio)
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFB0BEC5)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (previewBitmap != null) {
+                        Image(
+                            bitmap = previewBitmap.asImageBitmap(),
+                            contentDescription = "ตัวอย่างก่อนพิมพ์",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
+                        val areaW = options.paperSize.printableWidthPx(300).toFloat()
+                        val areaH = options.paperSize.printableHeightPx(300).toFloat()
+                        val box = options.contentBoxPx(300)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val leftRatio = box.left / areaW
+                            val topRatio = box.top / areaH
+                            val wRatio = box.width / areaW
+                            val hRatio = box.height / areaH
+                            drawRect(
+                                color = Color(0x800F4C81),
+                                topLeft = Offset(size.width * leftRatio, size.height * topRatio),
+                                size = Size(size.width * wRatio, size.height * hRatio),
+                                style = Stroke(
+                                    width = 2f,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                ),
+                            )
+                        }
+                    }
+                    if (previewLoading) {
+                        CircularProgressIndicator()
+                    }
+                }
+            }
+
+            if (totalPages > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { onPageChange(pageIndex - 1) }, enabled = pageIndex > 0) {
+                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = "หน้าก่อนหน้า")
+                    }
+                    Text("หน้า ${pageIndex + 1} / $totalPages", style = MaterialTheme.typography.bodyMedium)
+                    IconButton(onClick = { onPageChange(pageIndex + 1) }, enabled = pageIndex + 1 < totalPages) {
+                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "หน้าถัดไป")
+                    }
+                }
+            }
+
+            // Paper Size
+            Text("ขนาดกระดาษ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PaperSize.entries.forEach { paper ->
+                    FilterChip(
+                        selected = options.paperSize == paper,
+                        onClick = { onUpdateOptions { it.copy(paperSize = paper) } },
+                        label = { Text(paper.displayName) },
+                    )
+                }
+            }
+
+            // Print Mode (DPI & Color/Mono)
+            Text("โหมดคุณภาพ & สี", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrintMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = options.printMode == mode,
+                        onClick = { onUpdateOptions { it.copy(printMode = mode) } },
+                        label = { Text(mode.displayName) },
+                    )
+                }
+            }
+
+            // Layout & Rotation
+            Text("การจัดวางและหมุนหน้า", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ScaleMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = options.scaleMode == mode,
+                        onClick = { onUpdateOptions { it.copy(scaleMode = mode) } },
+                        label = { Text(mode.displayName) },
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        onUpdateOptions { it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) }
+                    },
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("หมุน ${options.rotationDegrees}°")
+                }
+            }
+
+            // Copies & Page Range
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("จำนวนชุด", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) } },
+                        enabled = options.copies > 1,
+                    ) { Text("-") }
+                    Text(
+                        "${options.copies}",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    OutlinedButton(
+                        onClick = { onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) } },
+                    ) { Text("+") }
+                }
+            }
+
+            if (totalPages > 1) {
+                OutlinedTextField(
+                    value = options.pageRange,
+                    onValueChange = { text -> onUpdateOptions { it.copy(pageRange = text) } },
+                    label = { Text("ระบุหน้า (เว้นว่าง = พิมพ์ทั้งหมด 1-$totalPages)") },
+                    placeholder = { Text("เช่น 1-3, 5") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (options.paperSize != PaperSize.PHOTO_4X6) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("ขอบล่างปลอดภัย (Safe Bottom Margin)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "เว้นขอบล่าง 20 มม. (กรอบเส้นประ) ป้องกันข้อความท้ายหน้าขาดบน G2000 / G2010 / G1010",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = options.safeBottomMargin,
+                        onCheckedChange = { checked -> onUpdateOptions { it.copy(safeBottomMargin = checked) } },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
