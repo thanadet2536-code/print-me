@@ -29,7 +29,7 @@ android {
             applicationIdSuffix = ".github"
             versionNameSuffix = "-github"
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "true")
-            buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"\"")
+            buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"thanadet2536-code/print-me\"")
         }
     }
 
