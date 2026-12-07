@@ -156,9 +156,26 @@ object HpPjlStatusParser {
         val isTonerLow = code in setOf(10006, 10007, 40038) ||
             displayUpper.contains("TONER LOW") ||
             displayUpper.contains("LOW TONER")
+        val hasExplicitErrorDisplay = displayUpper.contains("ERROR") ||
+            displayUpper.contains("FAIL") ||
+            displayUpper.contains("FAULT") ||
+            displayUpper.contains("SERVICE") ||
+            displayUpper.contains("MALFUNCTION") ||
+            displayUpper.contains("FUSER")
+        val hasSleepDisplay = displayUpper.contains("SLEEP") ||
+            displayUpper.contains("POWER SAV") ||
+            displayUpper.contains("POWERSAV") ||
+            displayUpper.contains("ENERGY SAV") ||
+            displayUpper.contains("STANDBY") ||
+            displayUpper.contains("STAND BY")
+        // PJL status code 40000 is standard SLEEP MODE (STANDBY) in HP PJL Tech Ref & Brother/Fuji Xerox firmware.
+        val isSleep = (code == null || code < 50000) &&
+            !isJam && !isCoverOpen && !isPaperOut && !isMissingCartridge && !isTonerLow &&
+            !hasExplicitErrorDisplay &&
+            (hasSleepDisplay || (code == 40000 && onlineStr != "FALSE"))
         val isHardwareError = (code != null && code >= 50000) ||
-            (code != null && code in 40000..49999 && !isJam && !isCoverOpen && !isPaperOut && !isMissingCartridge && !isTonerLow) ||
-            onlineStr == "FALSE" && (code == null || code >= 40000)
+            (code != null && code in 40000..49999 && !isSleep && !isJam && !isCoverOpen && !isPaperOut && !isMissingCartridge && !isTonerLow) ||
+            (onlineStr == "FALSE" && !isSleep && (code == null || code >= 40000))
 
         val isWarming = code in setOf(10002, 10003) || displayUpper.contains("WARM") || displayUpper.contains("INITIALIZ")
         val isBusy = code in setOf(10003, 10023, 10024) ||
@@ -203,6 +220,8 @@ object HpPjlStatusParser {
             isWarming -> "เครื่องพิมพ์กำลังอุ่นเครื่อง / เตรียมพร้อม (${codeStr ?: display.ifBlank { "WARMING" }})" to null
 
             isBusy -> "เครื่องพิมพ์กำลังประมวลผล / พิมพ์งาน (${codeStr ?: display.ifBlank { "BUSY" }})" to null
+
+            isSleep -> "พร้อมพิมพ์ (โหมดพักเครื่อง)" to null
 
             code == 10001 || displayUpper == "READY" || onlineStr == "TRUE" ->
                 "พร้อมพิมพ์ (Ready)" to null
