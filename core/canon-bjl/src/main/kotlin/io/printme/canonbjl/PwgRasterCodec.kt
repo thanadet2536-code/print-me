@@ -83,9 +83,9 @@ data class PwgPageHeader(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is PwgPageHeader) return false
+        // `resolution` is only a constructor default for hwResolutionX/hwResolutionY and is not serialized separately.
         return widthPx == other.widthPx &&
             heightPx == other.heightPx &&
-            resolution == other.resolution &&
             gray == other.gray &&
             mediaType == other.mediaType &&
             duplex == other.duplex &&
@@ -107,7 +107,6 @@ data class PwgPageHeader(
     override fun hashCode(): Int {
         var result = widthPx
         result = 31 * result + heightPx
-        result = 31 * result + resolution
         result = 31 * result + gray.hashCode()
         result = 31 * result + mediaType.hashCode()
         result = 31 * result + duplex.hashCode()
