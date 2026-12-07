@@ -15,10 +15,10 @@ class CanonBjlEncoder(
     private val printMode: PrintMode,
     private val onSync: ((stage: String) -> Unit)? = null,
     private val quietModeOverride: Boolean? = null,
-) {
-    val dpi: Int = printMode.dpi
-    val printableWidthPx: Int = paperSize.printableWidthPx(dpi)
-    val printableHeightPx: Int = paperSize.printableHeightPx(dpi)
+) : PageRasterEncoder {
+    override val dpi: Int = printMode.dpi
+    override val printableWidthPx: Int = paperSize.printableWidthPx(dpi)
+    override val printableHeightPx: Int = paperSize.printableHeightPx(dpi)
 
     private val channelOrder: String = profile.rasterChannelOrder(printMode)
     private val channelBits: IntArray = profile.rasterChannelBits(printMode)
@@ -35,7 +35,7 @@ class CanonBjlEncoder(
     private var linesDone = 0
     private var inPage = false
 
-    fun startJob() {
+    override fun startJob() {
         out.write(IvecCommands.START_JOB_V1.toByteArray(Charsets.US_ASCII))
         out.flush()
         onSync?.invoke("StartJob")
@@ -44,7 +44,7 @@ class CanonBjlEncoder(
         onSync?.invoke("ModeShift")
     }
 
-    fun beginPage() {
+    override fun beginPage() {
         val first = pagesStarted++ == 0
 
         val bjlCmd = if (quietModeOverride != null) {
@@ -136,7 +136,7 @@ class CanonBjlEncoder(
         blockLens.fill(0)
     }
 
-    fun addArgbLine(argb: IntArray, offset: Int = 0, width: Int = printableWidthPx) {
+    override fun addArgbLine(argb: IntArray, offset: Int, width: Int) {
         if (!inPage || linesDone >= printableHeightPx) return
         val planes = ditherer.ditherArgbLine(argb, offset, width, linesDone, hasInk)
         for (c in 0 until numChannels) {
@@ -153,7 +153,7 @@ class CanonBjlEncoder(
         }
     }
 
-    fun addBlankLines(count: Int) {
+    override fun addBlankLines(count: Int) {
         var remaining = minOf(count, printableHeightPx - linesDone)
         while (remaining > 0 && inPage) {
             for (c in 0 until numChannels) {
@@ -167,7 +167,7 @@ class CanonBjlEncoder(
         }
     }
 
-    fun endPage() {
+    override fun endPage() {
         if (!inPage) return
         if (linesDone < printableHeightPx) {
             addBlankLines(printableHeightPx - linesDone)
@@ -181,7 +181,7 @@ class CanonBjlEncoder(
         inPage = false
     }
 
-    fun endJob() {
+    override fun endJob() {
         if (inPage) {
             endPage()
         }

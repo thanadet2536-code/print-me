@@ -19,6 +19,9 @@ enum class CanonModelProfile(
     val hasEscWFirstPage: Boolean, // ESC (w cmd on first page
     val bjlControlCommand: String?, // e.g. "SetSilent=OFF"
     val defaultSafeBottomMargin: Boolean,
+    val protocolFamily: PrinterProtocolFamily = PrinterProtocolFamily.CANON_BJRASTER3,
+    val supportsColor: Boolean = true,
+    val supportsQuietMode: Boolean = true,
 ) {
     MP287(
         id = "mp287",
@@ -131,6 +134,25 @@ enum class CanonModelProfile(
         hasEscWFirstPage = true,
         bjlControlCommand = null,
         defaultSafeBottomMargin = false,
+    ),
+    HP_LASERJET_PRO_M12A(
+        id = "hp_lj_pro_m12a",
+        displayName = "HP LaserJet Pro M12a / M12w (P1102)",
+        shortDescription = "HP LaserJet Pro M12a / M12w / P1102 / P1102w / P1566 / P1606dn (ZjStream JBIG1 600dpi ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+        supportsColor = false,
+        supportsQuietMode = false,
     );
 
     fun escTHeaderBytes(mode: PrintMode): ByteArray {
@@ -189,10 +211,13 @@ data class DetectedPrinterInfo(
     val matchedBy: String,
     val isNewerNcceModel: Boolean,
     val supportsBjraster3: Boolean,
+    val supportsZjStream: Boolean = false,
 )
 
 object CanonModelDetector {
     const val CANON_VENDOR_ID = 0x04A9
+    const val HP_VENDOR_ID = 0x03F0
+    val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A)
 
     fun parseIeee1284(deviceId: String): Map<String, String> {
         if (deviceId.isBlank()) return emptyMap()
@@ -222,45 +247,78 @@ object CanonModelDetector {
         val sern = fields["SERN"].orEmpty()
 
         val hasNcce = cmds.any { it.equals("NCCe", ignoreCase = true) }
+        val hasZjs = cmds.any { it.equals("ZJS", ignoreCase = true) }
         val hasBjr3 = cmds.isEmpty() || cmds.any {
             it.equals("BJRaster3", ignoreCase = true) ||
                 it.equals("IVEC", ignoreCase = true) ||
                 it.equals("BJL", ignoreCase = true)
         }
 
-        val (profile, source) = matchByPid(productId)?.let { it to "USB PID 0x${productId.toString(16).uppercase()}" }
-            ?: matchByModel(mdl)?.let { it to "Device ID ($mdl)" }
+        val isHpVendor = vendorId == HP_VENDOR_ID ||
+            mfg.contains("HP", ignoreCase = true) ||
+            mfg.contains("Hewlett", ignoreCase = true)
+
+        val (profile, source) = matchByPid(vendorId, productId)?.let { it to "USB PID 0x${productId.toString(16).uppercase()}" }
+            ?: matchByModel(mdl, isHpVendor)?.let { it to "Device ID ($mdl)" }
+            ?: (
+                if (hasZjs && isHpVendor) {
+                    CanonModelProfile.HP_LASERJET_PRO_M12A to "Device ID (CMD:ZJS)"
+                } else {
+                    null
+                }
+                )
             ?: (CanonModelProfile.G2000_G2010 to "ค่าเริ่มต้น (Canon G2000/G2010)")
+
+        val isCanonProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3
 
         return DetectedPrinterInfo(
             vendorId = vendorId,
             productId = productId,
             rawDeviceId = deviceId,
-            manufacturer = mfg.ifBlank { "Canon" },
+            manufacturer = mfg.ifBlank {
+                if (vendorId == HP_VENDOR_ID || profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                    "HP"
+                } else {
+                    "Canon"
+                }
+            },
             modelName = mdl.ifBlank { profile.displayName },
             commands = cmds,
             serial = sern,
             profile = profile,
             matchedBy = source,
-            isNewerNcceModel = hasNcce,
-            supportsBjraster3 = hasBjr3,
+            isNewerNcceModel = isCanonProtocol && hasNcce,
+            supportsBjraster3 = isCanonProtocol && hasBjr3,
+            supportsZjStream = !isCanonProtocol || hasZjs,
         )
     }
 
-    private fun matchByPid(pid: Int): CanonModelProfile? = when (pid) {
-        0x1746 -> CanonModelProfile.MP287 // PIXMA MP280 / MP287
-        0x1795, 0x183A, 0x1796, 0x1839, 0x181D -> CanonModelProfile.G2000_G2010 // G2000, G2010, G1000, G1010, G4000
-        0x1741, 0x173A, 0x1747, 0x173E, 0x1748 -> CanonModelProfile.IP2700 // iP2700, MP250, MP270, MP490, MP495
-        0x175F -> CanonModelProfile.MP230 // MP230 / MP237
-        0x176C, 0x176D, 0x177C -> CanonModelProfile.MG2400 // MG2400, MG2500, P200
-        0x1794, 0x180B, 0x180C -> CanonModelProfile.MG2900 // G3000, MG3000, E470
-        0x183B -> CanonModelProfile.E3100
+    private fun matchByPid(vendorId: Int, pid: Int): CanonModelProfile? = when {
+        vendorId == HP_VENDOR_ID -> when (pid) {
+            in HP_ZJSTREAM_PRO_PIDS -> CanonModelProfile.HP_LASERJET_PRO_M12A
+            else -> null
+        }
+        vendorId == CANON_VENDOR_ID || vendorId == 0 -> when (pid) {
+            0x1746 -> CanonModelProfile.MP287 // PIXMA MP280 / MP287
+            0x1795, 0x183A, 0x1796, 0x1839, 0x181D -> CanonModelProfile.G2000_G2010 // G2000, G2010, G1000, G1010, G4000
+            0x1741, 0x173A, 0x1747, 0x173E, 0x1748 -> CanonModelProfile.IP2700 // iP2700, MP250, MP270, MP490, MP495
+            0x175F -> CanonModelProfile.MP230 // MP230 / MP237
+            0x176C, 0x176D, 0x177C -> CanonModelProfile.MG2400 // MG2400, MG2500, P200
+            0x1794, 0x180B, 0x180C -> CanonModelProfile.MG2900 // G3000, MG3000, E470
+            0x183B -> CanonModelProfile.E3100
+            else -> null
+        }
         else -> null
     }
 
-    private fun matchByModel(mdl: String): CanonModelProfile? {
+    private fun matchByModel(mdl: String, isHpVendor: Boolean = false): CanonModelProfile? {
         val m = mdl.uppercase()
         if (m.isBlank()) return null
+        if (Regex("""LASERJET.*(?:M12[AW]?|P1102W?|P1566|P1606DN)""").containsMatchIn(m) ||
+            (isHpVendor && Regex("""\b(?:M12[AW]?|P1102W?|P1566|P1606DN)\b""").containsMatchIn(m))
+        ) {
+            return CanonModelProfile.HP_LASERJET_PRO_M12A
+        }
         return when {
             Regex("""MP28\d""").containsMatchIn(m) -> CanonModelProfile.MP287
             Regex("""G[124]0[01]\d|G2000|G2010|G1000|G1010""").containsMatchIn(m) -> CanonModelProfile.G2000_G2010

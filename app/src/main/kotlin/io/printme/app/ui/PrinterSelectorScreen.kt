@@ -88,6 +88,7 @@ fun PrinterSelectorScreen(
     onSelectPrinter: (ConnectedPrinterUi) -> Unit,
     onRequestUsbPermission: (ConnectedPrinterUi) -> Unit,
     onSelectProfileOverride: (ConnectedPrinterUi, CanonModelProfile?) -> Unit,
+    onSwitchSmartInstall: (ConnectedPrinterUi) -> Unit = {},
     onOpenPrintSettings: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -180,6 +181,7 @@ fun PrinterSelectorScreen(
                                 onRefreshPrinterStatus = onRefreshPrinterStatus,
                                 onSelectPrinter = { onSelectPrinter(printer) },
                                 onRequestUsbPermission = { onRequestUsbPermission(printer) },
+                                onSwitchSmartInstall = { onSwitchSmartInstall(printer) },
                                 onOpenProfileDialog = { profileDialogPrinter = printer },
                                 onOpenDiagnostics = { diagPrinter = printer },
                             )
@@ -347,7 +349,7 @@ private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
 
             OtgStepRow(
                 step = "1",
-                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010 หรือรุ่นใกล้เคียง)",
+                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010 ฯลฯ) หรือ HP LaserJet Pro (M12a, M12w, P1102)",
             )
             OtgStepRow(
                 step = "2",
@@ -410,23 +412,28 @@ private fun SelectablePrinterCard(
     onRefreshPrinterStatus: () -> Unit,
     onSelectPrinter: () -> Unit,
     onRequestUsbPermission: () -> Unit,
+    onSwitchSmartInstall: () -> Unit = {},
     onOpenProfileDialog: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
     var overflowExpanded by remember { mutableStateOf(false) }
     val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(printer.detected)
+    val isSmartInstall = printer.isSmartInstallMode
+    val isMonoPrinter = !printer.effectiveProfile.supportsColor
     val latestStatus = if (isSelected) jobState.latestStatus else null
 
     val statusColor = when {
         isNcceUnsupported || latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
-        !printer.hasPermission -> PrintMeStatusColors.WarningAmber
+        !printer.hasPermission || isSmartInstall -> PrintMeStatusColors.WarningAmber
         else -> PrintMeStatusColors.ReadyGreen
     }
 
     val statusLabel = when {
         isNcceUnsupported -> "ยังไม่รองรับในเวอร์ชันนี้"
         !printer.hasPermission -> "รออนุญาต USB"
+        isSmartInstall -> "อยู่ในโหมด HP Smart Install (CD-ROM)"
         latestStatus?.isError == true -> latestStatus.humanMessage
+        isMonoPrinter -> "เชื่อมต่อผ่าน USB • เลเซอร์ขาวดำพร้อมพิมพ์"
         else -> "เชื่อมต่อผ่าน USB • พร้อมพิมพ์"
     }
 
@@ -522,7 +529,37 @@ private fun SelectablePrinterCard(
                 }
             }
 
-            if (isSelected) {
+            if (isSmartInstall) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "เครื่อง HP LaserJet อยู่ในโหมด HP Smart Install (จำลองไดรฟ์ติดตั้ง USB CD-ROM) จึงยังไม่เห็นพอร์ตพิมพ์ Class 7 กรุณากดอนุญาต USB แล้วกดปุ่มด้านล่างเพื่อสลับโหมด",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        if (printer.hasPermission) {
+                            Button(
+                                onClick = onSwitchSmartInstall,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Default.Usb, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("สลับเป็นโหมดเครื่องพิมพ์")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isSelected && !isSmartInstall) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -539,7 +576,8 @@ private fun SelectablePrinterCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = latestStatus?.humanMessage ?: "สถานะและระดับหมึกสด",
+                                text = latestStatus?.humanMessage
+                                    ?: if (isMonoPrinter) "สถานะเครื่องและโทนเนอร์สด" else "สถานะและระดับหมึกสด",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = if (latestStatus?.isError == true) {
@@ -569,7 +607,7 @@ private fun SelectablePrinterCard(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.width(4.dp))
-                                    Text("อ่านหมึก")
+                                    Text(if (isMonoPrinter) "อ่านสถานะ" else "อ่านหมึก")
                                 }
                             }
                         }

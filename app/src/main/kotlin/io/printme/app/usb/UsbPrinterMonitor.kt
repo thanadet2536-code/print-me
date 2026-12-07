@@ -28,6 +28,7 @@ data class ConnectedPrinterUi(
     val detected: DetectedPrinterInfo,
     val effectiveProfile: CanonModelProfile,
     val interfaces: List<UsbInterfaceReport>,
+    val isSmartInstallMode: Boolean = false,
 ) {
     val deviceKey: String
         get() = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { "noserial" }}"
@@ -137,12 +138,14 @@ class UsbPrinterMonitor(
             val (detected, ifaces) = CanonUsbTransport.probePrinterInfo(appContext, dev)
             val key = "${dev.vendorId}_${dev.productId}_${detected.serial.ifBlank { "noserial" }}"
             val override = profileLookup(key)
+            val smartInstall = CanonUsbTransport.isHpSmartInstallDevice(dev)
             ConnectedPrinterUi(
                 device = dev,
                 hasPermission = hasPerm,
                 detected = detected,
                 effectiveProfile = override ?: detected.profile,
                 interfaces = ifaces,
+                isSmartInstallMode = smartInstall,
             )
         }
     }

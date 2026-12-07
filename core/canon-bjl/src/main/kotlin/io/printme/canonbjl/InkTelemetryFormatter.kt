@@ -40,6 +40,7 @@ object InkTelemetryFormatter {
     private fun mapChannelLabel(code: String): String = when (code) {
         "BK" -> "ดำ (BK)"
         "PGBK" -> "ดำใหญ่ (PGBK)"
+        "TONER" -> "โทนเนอร์ดำ (Toner)"
         "CL" -> "สีรวม (CL)"
         "C" -> "ฟ้า (C)"
         "M" -> "ชมพู (M)"

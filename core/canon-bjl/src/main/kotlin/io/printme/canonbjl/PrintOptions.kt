@@ -57,9 +57,13 @@ data class PrintOptions(
      * using top=10mm, sides=8mm, bottom=20mm from the physical sheet edges keeps full-page prints
      * from getting clipped at the bottom.
      */
-    fun contentBoxPx(dpi: Int): ContentBox {
-        val w = paperSize.printableWidthPx(dpi)
-        val h = paperSize.printableHeightPx(dpi)
+    fun contentBoxPx(
+        dpi: Int,
+        areaWidthPx: Int = paperSize.printableWidthPx(dpi),
+        areaHeightPx: Int = paperSize.printableHeightPx(dpi),
+    ): ContentBox {
+        val w = areaWidthPx
+        val h = areaHeightPx
         if (!safeBottomMargin || paperSize == PaperSize.PHOTO_4X6) {
             return ContentBox(left = 0, top = 0, width = w, height = h)
         }

@@ -199,6 +199,21 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         return list.firstOrNull()
     }
 
+    private fun coerceOptionsForPrinter(opts: PrintOptions, printer: ConnectedPrinterUi?): PrintOptions {
+        if (printer == null) return opts
+        val profile = printer.effectiveProfile
+        var updated = opts
+        if (!profile.supportsColor && updated.printMode.isColor) {
+            updated = updated.copy(
+                printMode = PrintJobCalculator.resolvePrintMode(isColor = false, dpi = updated.printMode.dpi),
+            )
+        }
+        if (!profile.supportsQuietMode && updated.quietMode) {
+            updated = updated.copy(quietMode = false)
+        }
+        return updated
+    }
+
     private fun observePrintersForProtocolMap() {
         viewModelScope.launch {
             monitor.printers.collect { list ->
@@ -234,8 +249,12 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                             activePrinter.deviceKey,
                             activePrinter.effectiveProfile.defaultSafeBottomMargin,
                         )
-                        if (_options.value.safeBottomMargin != resolvedMargin) {
-                            _options.value = _options.value.copy(safeBottomMargin = resolvedMargin)
+                        val coerced = coerceOptionsForPrinter(
+                            _options.value.copy(safeBottomMargin = resolvedMargin),
+                            activePrinter,
+                        )
+                        if (_options.value != coerced) {
+                            _options.value = coerced
                             if (_selectedSource.value != null) {
                                 regeneratePreview()
                             }
@@ -248,6 +267,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                 if ((keyChanged || permNewlyGranted) &&
                     activePrinter != null &&
                     activePrinter.hasPermission &&
+                    !activePrinter.isSmartInstallMode &&
                     !CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
                 ) {
                     probeActivePrinterStatus(force = false)
@@ -407,8 +427,12 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             printer.deviceKey,
             printer.effectiveProfile.defaultSafeBottomMargin,
         )
-        if (_options.value.safeBottomMargin != resolvedSafeMargin) {
-            _options.value = _options.value.copy(safeBottomMargin = resolvedSafeMargin)
+        val coerced = coerceOptionsForPrinter(
+            _options.value.copy(safeBottomMargin = resolvedSafeMargin),
+            printer,
+        )
+        if (_options.value != coerced) {
+            _options.value = coerced
             if (_selectedSource.value != null) {
                 regeneratePreview()
             }
@@ -429,6 +453,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     fun probeActivePrinterStatus(force: Boolean = false) {
         val activePrinter = resolveActivePrinter() ?: return
         if (!activePrinter.hasPermission ||
+            activePrinter.isSmartInstallMode ||
             CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected) ||
             jobState.value.isRunning ||
             _isProbingStatus.value
@@ -445,10 +470,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         lastProbeAtMsByKey[devKey] = now
+        val protocolFamily = activePrinter.effectiveProfile.protocolFamily
         viewModelScope.launch {
             try {
                 val probed = withContext(Dispatchers.IO) {
-                    CanonUsbTransport.probeQuickStatus(appContext, activePrinter.device)
+                    CanonUsbTransport.probeQuickStatus(
+                        context = appContext,
+                        device = activePrinter.device,
+                        protocolFamily = protocolFamily,
+                    )
                 }
                 if (probed != null && resolveActivePrinter()?.deviceKey == devKey && !jobState.value.isRunning) {
                     PrintJobStateHolder.update {
@@ -460,6 +490,47 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                 }
             } finally {
                 _isProbingStatus.value = false
+            }
+        }
+    }
+
+    fun switchHpSmartInstall(printer: ConnectedPrinterUi) {
+        if (!printer.hasPermission) {
+            requestUsbPermission(printer)
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสลับโหมดเครื่องพิมพ์อีกครั้ง",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = null,
+                )
+            }
+            val switched = withContext(Dispatchers.IO) {
+                CanonUsbTransport.switchHpSmartInstallToPrinterMode(appContext, printer.device)
+            }
+            if (switched) {
+                delay(1500L)
+                monitor.refresh()
+                PrintJobStateHolder.update {
+                    it.copy(
+                        finishedMessage = "ส่งคำสั่งสลับโหมดเครื่องพิมพ์ HP แล้ว — กำลังตรวจจับพอร์ต USB ใหม่",
+                        errorMessage = null,
+                    )
+                }
+            } else {
+                PrintJobStateHolder.update {
+                    it.copy(
+                        finishedMessage = null,
+                        errorMessage = "ไม่สามารถสลับโหมด HP Smart Install ได้ กรุณาถอดแล้วเสียบสาย USB OTG ใหม่",
+                    )
+                }
             }
         }
     }
@@ -564,7 +635,11 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         if (profile != null) {
             prefs.setSafeBottomMarginForDevice(printer.deviceKey, profile.defaultSafeBottomMargin)
             if (printer.deviceKey == resolveActivePrinter()?.deviceKey) {
-                _options.value = _options.value.copy(safeBottomMargin = profile.defaultSafeBottomMargin)
+                val coerced = coerceOptionsForPrinter(
+                    _options.value.copy(safeBottomMargin = profile.defaultSafeBottomMargin),
+                    printer.copy(effectiveProfile = profile),
+                )
+                _options.value = coerced
                 if (_selectedSource.value != null) {
                     regeneratePreview()
                 }
@@ -596,7 +671,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         val activePrinter = resolveActivePrinter()
         val defaultSafeMargin = activePrinter?.effectiveProfile?.defaultSafeBottomMargin
             ?: prefs.getSafeBottomMargin(true)
-        val updatedOptions = PrintOptions(
+        val rawOptions = PrintOptions(
             paperSize = if (source is PrintSource.IdCardSheet) PaperSize.A4 else prefs.getLastSelectedPaper(),
             printMode = prefs.getLastPrintMode(),
             copies = 1,
@@ -607,7 +682,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             quietMode = prefs.getQuietMode(),
             layoutMode = if (source is PrintSource.PdfUri) prefs.getLastLayoutMode() else LayoutMode.SINGLE,
         )
-        _options.value = updatedOptions
+        _options.value = coerceOptionsForPrinter(rawOptions, activePrinter)
         _selectedSource.value = source
         _currentScreen.value = AppScreen.PREVIEW
         _previewPageIndex.value = 0
@@ -648,8 +723,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateOptions(transform: (PrintOptions) -> PrintOptions) {
+        val activePrinter = resolveActivePrinter()
         val prev = _options.value
-        val next = transform(prev)
+        val next = coerceOptionsForPrinter(transform(prev), activePrinter)
         _options.value = next
         val src = _selectedSource.value
         if (src !is PrintSource.IdCardSheet) {
@@ -658,7 +734,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         prefs.setLastPrintMode(next.printMode)
         prefs.setLastScaleMode(next.scaleMode)
         prefs.setSafeBottomMarginForDevice(activePrinterDeviceKey(), next.safeBottomMargin)
-        prefs.setQuietMode(next.quietMode)
+        if (activePrinter == null || activePrinter.effectiveProfile.supportsQuietMode) {
+            prefs.setQuietMode(next.quietMode)
+        }
         if (src is PrintSource.PdfUri) {
             prefs.setLastLayoutMode(next.layoutMode)
         }
@@ -733,6 +811,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
+        if (printer.isSmartInstallMode) {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "เครื่อง HP LaserJet อยู่ในโหมด Smart Install (CD-ROM) — กรุณากด 'สลับเป็นโหมดเครื่องพิมพ์' ก่อนสั่งพิมพ์",
+                )
+            }
+            return
+        }
         if (CanonMaintenance.isUnsupportedNcceModel(printer.detected)) {
             PrintJobStateHolder.update {
                 it.copy(
@@ -757,7 +844,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         PrintJobStateHolder.clearBanner()
-        val optionsSnapshot = _options.value
+        val optionsSnapshot = coerceOptionsForPrinter(_options.value, printer)
         val target = PrinterTargetIdentity(
             vendorId = printer.device.vendorId,
             productId = printer.device.productId,
@@ -799,6 +886,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     finishedMessage = null,
                     errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งบำรุงรักษาอีกครั้ง",
+                )
+            }
+            return
+        }
+        if (printer.isSmartInstallMode) {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "เครื่อง HP LaserJet อยู่ในโหมด Smart Install (CD-ROM) — กรุณากด 'สลับเป็นโหมดเครื่องพิมพ์' ก่อน",
                 )
             }
             return

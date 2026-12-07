@@ -14,8 +14,11 @@ import android.hardware.usb.UsbRequest
 import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.CanonPrinterStatus
 import io.printme.canonbjl.DetectedPrinterInfo
+import io.printme.canonbjl.HpPjlCommands
+import io.printme.canonbjl.HpPjlStatusFeed
 import io.printme.canonbjl.IvecCommands
 import io.printme.canonbjl.IvecStatusFeed
+import io.printme.canonbjl.PrinterProtocolFamily
 import java.io.Closeable
 import java.io.IOException
 import java.io.OutputStream
@@ -81,9 +84,11 @@ data class MaintenanceExecutionResult(
 )
 
 /**
- * Direct USB OTG transport for Canon printer-class interfaces (Class 7, Subclass 1).
+ * Direct USB OTG transport for USB printer-class interfaces (Class 7, Subclass 1).
+ * Supports both Canon IVEC XML / BJRaster3 and HP PJL / ZjStream protocols, plus
+ * switching HP Smart Install virtual CD-ROM devices into USB Printer Class mode.
  * Uses queued UsbRequest direct ByteBuffers instead of bulkTransfer() for page streams so
- * print-head pauses never drop or corrupt partial chunks.
+ * printer pauses never drop or corrupt partial chunks.
  */
 class CanonUsbTransport private constructor(
     val device: UsbDevice,
@@ -92,9 +97,11 @@ class CanonUsbTransport private constructor(
     private val epOut: UsbEndpoint,
     private val epIn: UsbEndpoint?,
     private val usbManager: UsbManager,
+    private val protocolFamily: PrinterProtocolFamily,
 ) : Closeable {
 
-    private val feed = IvecStatusFeed()
+    private val ivecFeed = IvecStatusFeed()
+    private val hpPjlFeed = HpPjlStatusFeed()
 
     @Volatile
     var lastStatus: CanonPrinterStatus? = null
@@ -110,6 +117,12 @@ class CanonUsbTransport private constructor(
     private var outReq: UsbRequest? = null
 
     var onStatus: ((CanonPrinterStatus) -> Unit)? = null
+
+    private fun feedStatus(buf: ByteArray, length: Int): List<CanonPrinterStatus> =
+        when (protocolFamily) {
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> hpPjlFeed.feed(buf, length)
+            PrinterProtocolFamily.CANON_BJRASTER3 -> ivecFeed.feed(buf, length)
+        }
 
     fun readDeviceId(): String {
         val buf = ByteArray(1024)
@@ -142,7 +155,7 @@ class CanonUsbTransport private constructor(
                     -1
                 }
                 if (n > 0) {
-                    val statuses = feed.feed(buf, n)
+                    val statuses = feedStatus(buf, n)
                     for (st in statuses) {
                         lastStatus = st
                         lastStatusAtMs = System.currentTimeMillis()
@@ -150,6 +163,15 @@ class CanonUsbTransport private constructor(
                         onStatus?.invoke(st)
                     }
                 } else {
+                    if (protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                        val pending = hpPjlFeed.flushPending()
+                        for (st in pending) {
+                            lastStatus = st
+                            lastStatusAtMs = System.currentTimeMillis()
+                            syncLatch?.countDown()
+                            onStatus?.invoke(st)
+                        }
+                    }
                     try {
                         Thread.sleep(150)
                     } catch (_: InterruptedException) {
@@ -170,7 +192,11 @@ class CanonUsbTransport private constructor(
     }
 
     fun requestStatus() {
-        val bytes = IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+        val cmd = when (protocolFamily) {
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.INFO_STATUS
+            PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.GET_STATUS
+        }
+        val bytes = cmd.toByteArray(Charsets.US_ASCII)
         conn.bulkTransfer(epOut, bytes, bytes.size, 2000)
     }
 
@@ -182,9 +208,9 @@ class CanonUsbTransport private constructor(
     }
 
     /**
-     * Waits briefly for an IVEC XML acknowledgement after StartJob / ModeShift / EndJob.
+     * Waits briefly for a status/acknowledgement reply after StartJob / ModeShift / EndJob / Probe.
      * Returns immediately if the printer replies; falls through gracefully after timeout
-     * on older models that do not emit intermediate IVEC replies.
+     * on older models that do not emit intermediate replies.
      */
     fun awaitSync(stage: String, timeoutMs: Long = 1200L) {
         if (epIn == null) return
@@ -198,11 +224,19 @@ class CanonUsbTransport private constructor(
             while (System.currentTimeMillis() < deadline) {
                 val n = conn.bulkTransfer(epIn, buf, buf.size, 350)
                 if (n > 0) {
-                    val parsed = feed.feed(buf, n)
+                    val parsed = feedStatus(buf, n)
                     if (parsed.isNotEmpty()) {
                         lastStatus = parsed.last()
                         lastStatusAtMs = System.currentTimeMillis()
                         parsed.forEach { onStatus?.invoke(it) }
+                        break
+                    }
+                } else if (protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                    val pending = hpPjlFeed.flushPending()
+                    if (pending.isNotEmpty()) {
+                        lastStatus = pending.last()
+                        lastStatusAtMs = System.currentTimeMillis()
+                        pending.forEach { onStatus?.invoke(it) }
                         break
                     }
                 }
@@ -407,7 +441,10 @@ class CanonUsbTransport private constructor(
     fun cancelOnPrinter() {
         try {
             softReset()
-            val bytes = IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
+            val bytes = when (protocolFamily) {
+                PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.END_JOB
+                PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob()
+            }.toByteArray(Charsets.US_ASCII)
             conn.bulkTransfer(epOut, bytes, bytes.size, 3000)
             Thread.sleep(1200)
             softReset()
@@ -597,13 +634,100 @@ class CanonUsbTransport private constructor(
                 )
             }
 
+        fun inferProtocolFamily(device: UsbDevice): PrinterProtocolFamily {
+            UsbSessionLock.getCachedInfo(cacheKey(device))?.profile?.protocolFamily?.let { return it }
+            return CanonModelDetector.detect(
+                vendorId = device.vendorId,
+                productId = device.productId,
+                deviceId = "",
+                fallbackProductName = device.productName.orEmpty(),
+            ).profile.protocolFamily
+        }
+
+        fun findMassStorageInterface(device: UsbDevice): UsbInterface? {
+            for (i in 0 until device.interfaceCount) {
+                val iface = device.getInterface(i)
+                if (iface.interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE && iface.interfaceSubclass == 6) {
+                    return iface
+                }
+            }
+            return null
+        }
+
+        fun isHpSmartInstallDevice(device: UsbDevice): Boolean =
+            device.vendorId == CanonModelDetector.HP_VENDOR_ID &&
+                device.productId in CanonModelDetector.HP_ZJSTREAM_PRO_PIDS &&
+                findPrinterInterface(device) == null &&
+                findMassStorageInterface(device) != null
+
+        fun switchHpSmartInstallToPrinterMode(context: Context, device: UsbDevice): Boolean {
+            val mgr = usbManager(context)
+            if (!mgr.hasPermission(device)) return false
+            val iface = findMassStorageInterface(device) ?: return false
+
+            var outEp: UsbEndpoint? = null
+            var inEp: UsbEndpoint? = null
+            for (i in 0 until iface.endpointCount) {
+                val ep = iface.getEndpoint(i)
+                if (ep.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
+                if (ep.direction == UsbConstants.USB_DIR_OUT && outEp == null) outEp = ep
+                if (ep.direction == UsbConstants.USB_DIR_IN && inEp == null) inEp = ep
+            }
+            val bulkOut = outEp ?: return false
+
+            val acquired = try {
+                UsbSessionLock.lock.tryLock(500, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                return false
+            }
+            if (!acquired) return false
+
+            return try {
+                val conn = mgr.openDevice(device) ?: return false
+                try {
+                    if (!conn.claimInterface(iface, true)) return false
+                    // Standard usb_modeswitch SCSI CBW for HP Smart Install virtual CD-ROM eject/switch
+                    val cbw = ByteArray(31).apply {
+                        this[0] = 0x55
+                        this[1] = 0x53
+                        this[2] = 0x42
+                        this[3] = 0x43
+                        this[4] = 0x12
+                        this[5] = 0x34
+                        this[6] = 0x56
+                        this[7] = 0x78
+                        this[14] = 0x06
+                        this[15] = 0xD0.toByte()
+                    }
+                    val sent = conn.bulkTransfer(bulkOut, cbw, cbw.size, 3000)
+                    if (sent == cbw.size && inEp != null) {
+                        try {
+                            conn.bulkTransfer(inEp, ByteArray(13), 13, 1000)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    sent == cbw.size
+                } finally {
+                    try {
+                        conn.releaseInterface(iface)
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        conn.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            } finally {
+                UsbSessionLock.lock.unlock()
+            }
+        }
+
         fun isSupportedUsbPrinter(device: UsbDevice): Boolean =
-            findPrinterInterface(device) != null &&
-                (device.vendorId == CanonModelDetector.CANON_VENDOR_ID || findPrinterInterface(device) != null)
+            findPrinterInterface(device) != null || isHpSmartInstallDevice(device)
 
         fun listConnectedPrinters(context: Context): List<UsbDevice> =
             usbManager(context).deviceList.values
-                .filter { findPrinterInterface(it) != null }
+                .filter { findPrinterInterface(it) != null || isHpSmartInstallDevice(it) }
                 .sortedBy { it.deviceName }
 
         fun requestPermission(context: Context, device: UsbDevice) {
@@ -617,7 +741,11 @@ class CanonUsbTransport private constructor(
             usbManager(context).requestPermission(device, pi)
         }
 
-        fun open(context: Context, device: UsbDevice): CanonUsbTransport {
+        fun open(
+            context: Context,
+            device: UsbDevice,
+            protocolFamily: PrinterProtocolFamily = inferProtocolFamily(device),
+        ): CanonUsbTransport {
             val mgr = usbManager(context)
             if (!mgr.hasPermission(device)) {
                 throw IOException("ยังไม่ได้รับอนุญาตเข้าถึงอุปกรณ์ USB")
@@ -638,7 +766,7 @@ class CanonUsbTransport private constructor(
                 conn.close()
                 throw IOException("ไม่สามารถ Claim USB Printer Interface ได้")
             }
-            return CanonUsbTransport(device, conn, iface, bulkOut, inEp, mgr)
+            return CanonUsbTransport(device, conn, iface, bulkOut, inEp, mgr, protocolFamily)
         }
 
         fun probePrinterInfo(context: Context, device: UsbDevice): Pair<DetectedPrinterInfo, List<UsbInterfaceReport>> {
@@ -651,7 +779,7 @@ class CanonUsbTransport private constructor(
                 return cached to ifaces
             }
 
-            if (UsbSessionLock.isBusy) {
+            if (UsbSessionLock.isBusy || isHpSmartInstallDevice(device)) {
                 val info = cached ?: CanonModelDetector.detect(
                     vendorId = device.vendorId,
                     productId = device.productId,
@@ -664,7 +792,7 @@ class CanonUsbTransport private constructor(
             var rawDevId = ""
             if (mgr.hasPermission(device) && UsbSessionLock.lock.tryLock()) {
                 try {
-                    if (!UsbSessionLock.isBusy) {
+                    if (!UsbSessionLock.isBusy && !isHpSmartInstallDevice(device)) {
                         open(context, device).use { transport ->
                             rawDevId = transport.readDeviceId()
                         }
@@ -690,9 +818,13 @@ class CanonUsbTransport private constructor(
         fun probeQuickStatus(
             context: Context,
             device: UsbDevice,
+            protocolFamily: PrinterProtocolFamily = inferProtocolFamily(device),
             timeoutMs: Long = 1200L,
         ): CanonPrinterStatus? {
-            if (!usbManager(context).hasPermission(device) || UsbSessionLock.isBusy) {
+            if (!usbManager(context).hasPermission(device) ||
+                UsbSessionLock.isBusy ||
+                isHpSmartInstallDevice(device)
+            ) {
                 return null
             }
             val acquired = try {
@@ -702,10 +834,10 @@ class CanonUsbTransport private constructor(
             }
             if (!acquired) return null
             return try {
-                if (UsbSessionLock.isBusy) {
+                if (UsbSessionLock.isBusy || isHpSmartInstallDevice(device)) {
                     null
                 } else {
-                    open(context, device).use { it.queryStatusOnce(timeoutMs) }
+                    open(context, device, protocolFamily).use { it.queryStatusOnce(timeoutMs) }
                 }
             } catch (_: Exception) {
                 null
@@ -740,6 +872,7 @@ class CanonUsbTransport private constructor(
 
                 val mgr = usbManager(context)
                 for (dev in candidates) {
+                    if (isHpSmartInstallDevice(dev)) continue
                     val key = cacheKey(dev)
                     val cached = UsbSessionLock.getCachedInfo(key)
                     if (cached != null && cached.rawDeviceId.isNotEmpty()) continue

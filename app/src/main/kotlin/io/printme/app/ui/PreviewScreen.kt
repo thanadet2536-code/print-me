@@ -132,6 +132,7 @@ fun PreviewScreen(
     onSelectCurrentPageOnly: () -> Unit = {},
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
     onOpenPrinterSelector: () -> Unit = {},
+    onSwitchSmartInstall: (ConnectedPrinterUi) -> Unit = {},
     onPrint: () -> Unit,
     onCancelPrint: (String?) -> Unit,
     onClearQueue: () -> Unit,
@@ -139,6 +140,9 @@ fun PreviewScreen(
 ) {
     val isPdf = source is PrintSource.PdfUri
     val isNcceUnsupported = activePrinter != null && CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
+    val supportsColor = activePrinter?.effectiveProfile?.supportsColor ?: true
+    val supportsQuietMode = activePrinter?.effectiveProfile?.supportsQuietMode ?: true
+    val isSmartInstall = activePrinter?.isSmartInstallMode == true
     val pageSummary = PrintJobCalculator.evaluate(rawPageCount, isPdf, options)
     val paperRatio = (options.paperSize.widthPt.toFloat() / options.paperSize.heightPt.toFloat()).coerceAtLeast(0.1f)
 
@@ -151,13 +155,14 @@ fun PreviewScreen(
     val statusDotColor = when {
         activePrinter == null -> PrintMeStatusColors.ErrorRed
         isNcceUnsupported || jobState.latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
-        !activePrinter.hasPermission -> PrintMeStatusColors.WarningAmber
+        !activePrinter.hasPermission || isSmartInstall -> PrintMeStatusColors.WarningAmber
         else -> PrintMeStatusColors.ReadyGreen
     }
     val printerStatusText = when {
         activePrinter == null -> "ไม่ได้เชื่อมต่อเครื่องพิมพ์ • แตะเพื่อเชื่อมต่อ"
         isNcceUnsupported -> "${activePrinter.detected.modelName} • รุ่นนี้ยังไม่รองรับ"
         !activePrinter.hasPermission -> "${activePrinter.detected.modelName} • แตะเพื่ออนุญาต USB"
+        isSmartInstall -> "${activePrinter.detected.modelName} • อยู่ในโหมด HP Smart Install"
         else -> activePrinter.detected.modelName
     }
 
@@ -176,6 +181,9 @@ fun PreviewScreen(
                 pageSummary = pageSummary,
                 activePrinter = activePrinter,
                 isNcceUnsupported = isNcceUnsupported,
+                isSmartInstall = isSmartInstall,
+                supportsColor = supportsColor,
+                supportsQuietMode = supportsQuietMode,
                 isEnqueueing = isEnqueueing,
                 isRunningOtherJob = jobState.isRunning,
                 onSelectCurrentPageOnly = onSelectCurrentPageOnly,
@@ -183,6 +191,10 @@ fun PreviewScreen(
                 onPrintFromSheet = {
                     showSettingsSheet = false
                     onPrint()
+                },
+                onSwitchSmartInstallFromSheet = {
+                    showSettingsSheet = false
+                    activePrinter?.let(onSwitchSmartInstall)
                 },
                 onOpenPrinterSelectorFromSheet = {
                     showSettingsSheet = false
@@ -223,7 +235,11 @@ fun PreviewScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (activePrinter != null && !isNcceUnsupported && activePrinter.hasPermission) {
+                                color = if (activePrinter != null &&
+                                    !isNcceUnsupported &&
+                                    !isSmartInstall &&
+                                    activePrinter.hasPermission
+                                ) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
                                     statusDotColor
@@ -250,7 +266,8 @@ fun PreviewScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FilterChip(
-                            selected = options.printMode.isColor,
+                            selected = options.printMode.isColor && supportsColor,
+                            enabled = supportsColor,
                             onClick = {
                                 onUpdateOptions {
                                     it.copy(
@@ -264,7 +281,7 @@ fun PreviewScreen(
                             label = { Text("สี") },
                         )
                         FilterChip(
-                            selected = !options.printMode.isColor,
+                            selected = !options.printMode.isColor || !supportsColor,
                             onClick = {
                                 onUpdateOptions {
                                     it.copy(
@@ -275,7 +292,7 @@ fun PreviewScreen(
                                     )
                                 }
                             },
-                            label = { Text("ขาวดำ") },
+                            label = { Text(if (supportsColor) "ขาวดำ" else "ขาวดำ (เลเซอร์)") },
                         )
 
                         Spacer(Modifier.weight(1f))
@@ -394,6 +411,7 @@ fun PreviewScreen(
                     PreviewPrimaryCtaBar(
                         activePrinter = activePrinter,
                         isNcceUnsupported = isNcceUnsupported,
+                        isSmartInstall = isSmartInstall,
                         isEnqueueing = isEnqueueing,
                         previewLoading = previewLoading,
                         previewBitmap = previewBitmap,
@@ -401,6 +419,7 @@ fun PreviewScreen(
                         isPdf = isPdf,
                         jobState = jobState,
                         onOpenPrinterSelector = onOpenPrinterSelector,
+                        onSwitchSmartInstall = { activePrinter?.let(onSwitchSmartInstall) },
                         onOpenSettings = { showSettingsSheet = true },
                         onPrint = onPrint,
                         onCancelPrint = onCancelPrint,
@@ -442,6 +461,31 @@ fun PreviewScreen(
                             "เครื่องพิมพ์รุ่นนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับในเวอร์ชันนี้ เพื่อป้องกันเครื่องพิมพ์รับคำสั่งผิดพลาด",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            } else if (isSmartInstall && activePrinter != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Text(
+                            "เครื่อง HP LaserJet อยู่ในโหมด Smart Install (CD-ROM) กรุณากด 'สลับเป็นโหมดเครื่องพิมพ์' ด้านล่างก่อนสั่งพิมพ์",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -688,6 +732,7 @@ fun PreviewScreen(
 private fun PreviewPrimaryCtaBar(
     activePrinter: ConnectedPrinterUi?,
     isNcceUnsupported: Boolean,
+    isSmartInstall: Boolean,
     isEnqueueing: Boolean,
     previewLoading: Boolean,
     previewBitmap: Bitmap?,
@@ -695,6 +740,7 @@ private fun PreviewPrimaryCtaBar(
     isPdf: Boolean,
     jobState: ActivePrintJobState,
     onOpenPrinterSelector: () -> Unit,
+    onSwitchSmartInstall: () -> Unit,
     onOpenSettings: () -> Unit,
     onPrint: () -> Unit,
     onCancelPrint: (String?) -> Unit,
@@ -723,6 +769,17 @@ private fun PreviewPrimaryCtaBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            isSmartInstall -> {
+                Button(
+                    onClick = onSwitchSmartInstall,
+                    enabled = true,
+                    modifier = ctaModifier.heightIn(min = 56.dp),
+                ) {
+                    Icon(Icons.Default.Usb, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("สลับเป็นโหมดเครื่องพิมพ์", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             isEnqueueing -> {
@@ -845,11 +902,15 @@ private fun PrintSettingsSheetContent(
     pageSummary: PageSelectionSummary,
     activePrinter: ConnectedPrinterUi?,
     isNcceUnsupported: Boolean,
+    isSmartInstall: Boolean,
+    supportsColor: Boolean,
+    supportsQuietMode: Boolean,
     isEnqueueing: Boolean,
     isRunningOtherJob: Boolean,
     onSelectCurrentPageOnly: () -> Unit,
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
     onPrintFromSheet: () -> Unit,
+    onSwitchSmartInstallFromSheet: () -> Unit,
     onOpenPrinterSelectorFromSheet: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -918,7 +979,8 @@ private fun PrintSettingsSheetContent(
                 Text("สี", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = options.printMode.isColor,
+                        selected = options.printMode.isColor && supportsColor,
+                        enabled = supportsColor,
                         onClick = {
                             onUpdateOptions {
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(true, it.printMode.dpi))
@@ -927,13 +989,13 @@ private fun PrintSettingsSheetContent(
                         label = { Text("สี") },
                     )
                     FilterChip(
-                        selected = !options.printMode.isColor,
+                        selected = !options.printMode.isColor || !supportsColor,
                         onClick = {
                             onUpdateOptions {
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(false, it.printMode.dpi))
                             }
                         },
-                        label = { Text("ขาวดำ") },
+                        label = { Text(if (supportsColor) "ขาวดำ" else "ขาวดำ (เลเซอร์)") },
                     )
                 }
             }
@@ -949,7 +1011,7 @@ private fun PrintSettingsSheetContent(
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 300))
                             }
                         },
-                        label = { Text("เร็ว 300 DPI") },
+                        label = { Text(if (supportsColor) "เร็ว 300 DPI" else "ประหยัดผงหมึก (EconoMode)") },
                     )
                     FilterChip(
                         selected = options.printMode.dpi >= 600,
@@ -958,7 +1020,7 @@ private fun PrintSettingsSheetContent(
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 600))
                             }
                         },
-                        label = { Text("คมชัด 600 DPI") },
+                        label = { Text(if (supportsColor) "คมชัด 600 DPI" else "คมชัด (FastRes 1200)") },
                     )
                 }
             }
@@ -1077,32 +1139,34 @@ private fun PrintSettingsSheetContent(
                 }
             }
 
-            // 8. Quiet Mode
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
+            // 8. Quiet Mode (hidden when printer doesn't support it)
+            if (supportsQuietMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        "พิมพ์เงียบ",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "ลดเสียงกลไกและการป้อนกระดาษ (เหมาะกับตอนกลางคืน)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    ) {
+                        Text(
+                            "พิมพ์เงียบ",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "ลดเสียงกลไกและการป้อนกระดาษ (เหมาะกับตอนกลางคืน)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = options.quietMode,
+                        onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
                     )
                 }
-                Switch(
-                    checked = options.quietMode,
-                    onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
-                )
             }
 
             // 9. Collapsible Advanced Section (collapsed by default)
@@ -1203,6 +1267,18 @@ private fun PrintSettingsSheetContent(
                         Icon(Icons.Default.Usb, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("เชื่อมต่อเครื่องพิมพ์")
+                    }
+                }
+                isSmartInstall -> {
+                    Button(
+                        onClick = onSwitchSmartInstallFromSheet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Icon(Icons.Default.Usb, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("สลับเป็นโหมดเครื่องพิมพ์")
                     }
                 }
                 !isNcceUnsupported && !isEnqueueing && pageSummary is PageSelectionSummary.Valid && activePrinter.hasPermission -> {

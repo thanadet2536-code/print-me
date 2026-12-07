@@ -18,9 +18,12 @@ import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import io.printme.canonbjl.CanonBjlEncoder
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.HpZjStreamEncoder
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PageRangeParser
+import io.printme.canonbjl.PageRasterEncoder
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import io.printme.canonbjl.ScaleMode
 import io.printme.canonbjl.TestPagePattern
 import java.io.File
@@ -251,8 +254,29 @@ object DocumentPrintPipeline {
         return PreviewResult(previewBmp, totalPages, rawPageCount = rawPageCount)
     }
 
+    private fun createEncoder(
+        out: OutputStream,
+        profile: CanonModelProfile,
+        options: PrintOptions,
+        onSync: ((String) -> Unit)?,
+    ): PageRasterEncoder = when (profile.protocolFamily) {
+        PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpZjStreamEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.CANON_BJRASTER3 -> CanonBjlEncoder(
+            out = out,
+            profile = profile,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+            onSync = onSync,
+            quietModeOverride = if (options.quietMode) true else null,
+        )
+    }
+
     /**
-     * Streams a print source through [CanonBjlEncoder] in constant-RAM 256-line horizontal bands.
+     * Streams a print source through the selected [PageRasterEncoder] in constant-RAM 256-line horizontal bands.
      */
     fun streamToEncoder(
         context: Context,
@@ -264,18 +288,16 @@ object DocumentPrintPipeline {
         onProgress: (currentPage: Int, totalPages: Int, message: String) -> Unit,
         cancelled: () -> Boolean,
     ) {
-        val encoder = CanonBjlEncoder(
+        val encoder = createEncoder(
             out = out,
             profile = profile,
-            paperSize = options.paperSize,
-            printMode = options.printMode,
+            options = options,
             onSync = onSync,
-            quietModeOverride = if (options.quietMode) true else null,
         )
         val dpi = encoder.dpi
         val areaW = encoder.printableWidthPx
         val areaH = encoder.printableHeightPx
-        val box = options.contentBoxPx(dpi)
+        val box = options.contentBoxPx(dpi, areaW, areaH)
         val targetRect = RectF(
             box.left.toFloat(),
             box.top.toFloat(),
@@ -457,15 +479,13 @@ object DocumentPrintPipeline {
                 }
             }
             ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { seekable ->
-                val encoder = CanonBjlEncoder(
+                val encoder = createEncoder(
                     out = out,
                     profile = profile,
-                    paperSize = options.paperSize,
-                    printMode = options.printMode,
+                    options = options,
                     onSync = onSync,
-                    quietModeOverride = if (options.quietMode) true else null,
                 )
-                val box = options.contentBoxPx(encoder.dpi)
+                val box = options.contentBoxPx(encoder.dpi, encoder.printableWidthPx, encoder.printableHeightPx)
                 val targetRect = RectF(
                     box.left.toFloat(),
                     box.top.toFloat(),
@@ -492,7 +512,7 @@ object DocumentPrintPipeline {
 
     private fun streamPdfFromFd(
         pfd: ParcelFileDescriptor,
-        encoder: CanonBjlEncoder,
+        encoder: PageRasterEncoder,
         options: PrintOptions,
         targetRect: RectF,
         onProgress: (Int, Int, String) -> Unit,
