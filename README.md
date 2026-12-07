@@ -6,7 +6,7 @@
 
 ---
 
-## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.6.0` (USB OTG)
+## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.6.1` (USB OTG)
 
 ใช้โปรโตคอล **IVEC XML + Canon BJRaster3 (`ESC (` + PackBits)** สำหรับ Canon PIXMA รุ่นคลาสสิก, **PWG-over-IVEC (`IVEC V2` + `RaS2`)** สำหรับ Canon NCCe รุ่นใหม่, **Canon CAPT + Hi-SCoA** สำหรับ Canon Laser Shot LBP2900–LBP6000, **Brother InkTank BRJPC (JPEG-in-`'G'`)** และ **PWG Raster (`RaS2`)**, **ESC/P-R (`REMOTE1` + `setq`/`setj`/`dsnd` PackBits RGB3) + `@BDC ST2`** สำหรับ Epson L-Series/EcoTank, **Zenographics ZjStream (`-z2 -P -L0`) + ITU-T T.82 JBIG1** สำหรับ HP M12a/P1102, **`brlaser` (`@PJL` + Mode `1030m`)** สำหรับ Fuji Xerox P115b & Brother Laser, **QPDL v2 + Compression `0x11` (SpliX)** สำหรับ HP Laser 107a / Samsung SPL, และ **PCL 5e (`ESC *b2M` TIFF PackBits)** สำหรับเลเซอร์สำนักงาน:
 
@@ -28,7 +28,7 @@
 
 ---
 
-## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.6.0`)
+## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.6.1`)
 
 ### 1. การพิมพ์เอกสาร & ระบบจัดการหน้ากระดาษ
 - **3-Tab Bottom Navigation (`พิมพ์` / `บำรุงรักษา` / `ตั้งค่า`):**
@@ -58,7 +58,7 @@
   - `BROTHER_PJL` (Brother InkTank DCP-T300 / T500W / T420W / T520W / T720DW): รองรับ **อ่านสถานะเครื่อง (`@PJL INFO STATUS`)** และแนะนำวิธีเช็ก/ล้างหัวพิมพ์ผ่านหน้าเครื่อง (`Menu -> Ink` / ปุ่มลัด) พร้อมคำเตือน Purge/Ink Flush & Error 46
   - `CANON_CAPT_STATUS`, `HP_PJL` & `LASER_PJL` (Canon LBP2900–6000 / HP M12a / Fuji Xerox P115b / Brother Laser / HP 107a / Samsung / PCL 5e): รองรับ **อ่านสถานะเครื่องและโทนเนอร์ (`CHKXSTATUS` / `@PJL INFO STATUS`)** และปิดคำสั่งล้างหัวพิมพ์/ซับหมึกทั้งหมด พร้อมคู่มือไฟ LED / แก้กระดาษติด / รีเซ็ตดรัม / ตลับผงหมึกเฉพาะรุ่น
 - **Hard 10-Minute Deep Clean Cooldown + Verification Tracking:** บันทึกเวลาทันทีที่ส่งคำสั่งลง USB (`markDeepCleanDispatched`) แยกตาม `deviceKey`, บล็อกทั้งใน `PrintJobForegroundService` และ `MaintenanceScreen` (ล็อกปุ่ม + dialog พร้อมนับถอยหลัง `MM:SS`), เตือนเมื่อล้างเกิน 2 ครั้งใน 24 ชม., และแสดงสถานะการยืนยันในประวัติ
-- **Live Telemetry & Physical Guide:** แปล `CIR:` / `CTK:`, Support Code (`1000`–`B200`), ไบต์สถานะ **Epson `@BDC ST2` (`ST`/`ER`/`WR`/`INK`)**, **Canon CAPT `CHKXSTATUS`/`CHKSTATUS`**, และโค้ด PJL (`10001`–`50xxx`) พร้อมคู่มือหน้าเครื่องครบ **G2020/G3020 (`GI-71`, `MC-G02`/`MC-G04`)**, **เลข 1–11** (G2010/G3010 LCD), **นับไฟ 1–8** (G2000/G3000), **A/H/Y/U/L** (MP287), **Brother InkTank (`BT6000BK`/`BTD60BK`, Error 46)**, **Epson L3210/L120/L220 Stop+Power / 003 / E-11**, และคู่มือเลเซอร์ **Canon CAPT (303/312/325)**, **HP M12a**, **Fuji Xerox P115b**, **Brother Laser**, **HP 107a / Samsung**, **PCL 5e**
+- **Live Telemetry & Physical Guide:** แปล `CIR:` / `CTK:`, Support Code (`1000`–`B200`), ไบต์สถานะ **Epson `@BDC ST2` (`ST`/`ER`/`WR`/`INK`)**, **Canon CAPT `CHKXSTATUS`/`CHKSTATUS`**, และโค้ด PJL (`10001`–`50xxx` รวมตีความ `CODE=40000 SLEEP / STANDBY / PowerSave` เป็นพร้อมพิมพ์เพื่อกันการยกเลิกงานระหว่างรอเครื่องอุ่น) พร้อมคู่มือหน้าเครื่องครบ **G2020/G3020 (`GI-71`, `MC-G02`/`MC-G04`)**, **เลข 1–11** (G2010/G3010 LCD), **นับไฟ 1–8** (G2000/G3000), **A/H/Y/U/L** (MP287), **Brother InkTank (`BT6000BK`/`BTD60BK`, Error 46)**, **Epson L3210/L120/L220 Stop+Power / 003 / E-11**, และคู่มือเลเซอร์ **Canon CAPT (303/312/325)**, **HP M12a**, **Fuji Xerox P115b**, **Brother Laser**, **HP 107a / Samsung**, **PCL 5e**
 
 ### 4. GitHub Releases Self-Update Hardening (ตั้งแต่ `v0.2.1`)
 - เลือกเฉพาะ release asset ที่ตรงรูปแบบ `print-me-vX.Y.Z...-github.apk` (ปฏิเสธ `-debug`, `-unsigned`, `-offline` และต้องพบเพียง 1 ไฟล์เท่านั้น)
@@ -117,7 +117,7 @@ Android อนุญาตให้ติดตั้ง APK เวอร์ช�
    ```
 2. ใส่ใน GitHub Repository **Settings → Secrets and variables → Actions**:
    - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`printme`), `KEY_PASSWORD`
-3. เมื่อแก้โค้ดเพิ่มฟีเจอร์แล้ว ให้ปรับ `versionCode` / `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag จากนั้น `git tag v0.6.0 && git push --tags` — `.github/workflows/release.yml` จะตรวจสอบ tag เทียบ `versionName`, รัน tests, บิลด์, เซ็น, ตรวจ `aapt2` offline APK, และอัปโหลด APK + `.sha256` + `SHA256SUMS.txt` ขึ้น GitHub Releases
+3. เมื่อแก้โค้ดเพิ่มฟีเจอร์แล้ว ให้ปรับ `versionCode` / `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag จากนั้น `git tag v0.6.1 && git push --tags` — `.github/workflows/release.yml` จะตรวจสอบ tag เทียบ `versionName`, รัน tests, บิลด์, เซ็น, ตรวจ `aapt2` offline APK, และอัปโหลด APK + `.sha256` + `SHA256SUMS.txt` ขึ้น GitHub Releases
 
 ---
 
