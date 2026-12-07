@@ -16,6 +16,7 @@ import io.printme.app.prefs.MaintenanceRecord
 import io.printme.app.prefs.PrintHistoryRecord
 import io.printme.app.prefs.PrintMePreferences
 import io.printme.app.render.DocumentPrintPipeline
+import io.printme.app.render.IdCardPhoto
 import io.printme.app.render.PrintSource
 import io.printme.app.service.ActivePrintJobState
 import io.printme.app.service.PrintJobForegroundService
@@ -158,11 +159,11 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _protocolOverrides = MutableStateFlow<Map<String, MaintenanceProtocol>>(emptyMap())
     val protocolOverrides: StateFlow<Map<String, MaintenanceProtocol>> = _protocolOverrides.asStateFlow()
 
-    private val _idCardFrontUri = MutableStateFlow<Uri?>(null)
-    val idCardFrontUri: StateFlow<Uri?> = _idCardFrontUri.asStateFlow()
+    private val _idCardFront = MutableStateFlow<IdCardPhoto?>(null)
+    internal val idCardFront: StateFlow<IdCardPhoto?> = _idCardFront.asStateFlow()
 
-    private val _idCardBackUri = MutableStateFlow<Uri?>(null)
-    val idCardBackUri: StateFlow<Uri?> = _idCardBackUri.asStateFlow()
+    private val _idCardBack = MutableStateFlow<IdCardPhoto?>(null)
+    internal val idCardBack: StateFlow<IdCardPhoto?> = _idCardBack.asStateFlow()
 
     private var updateCheckJob: Job? = null
     private var updateInstallJob: Job? = null
@@ -567,27 +568,21 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         _currentScreen.value = AppScreen.ID_CARD
     }
 
-    fun setIdCardFrontUri(uri: Uri?) {
-        _idCardFrontUri.value = uri
+    internal fun setIdCardFront(photo: IdCardPhoto?) {
+        _idCardFront.value = photo
     }
 
-    fun setIdCardBackUri(uri: Uri?) {
-        _idCardBackUri.value = uri
+    internal fun setIdCardBack(photo: IdCardPhoto?) {
+        _idCardBack.value = photo
     }
 
-    fun openIdCardPreview(
-        frontUri: Uri,
-        backUri: Uri?,
-        scalePercent: Int,
-        highContrastMono: Boolean,
-    ) {
-        _idCardFrontUri.value = frontUri
-        _idCardBackUri.value = backUri
+    fun openIdCardPreview(scalePercent: Int, highContrastMono: Boolean) {
+        val front = _idCardFront.value ?: return
         returnScreenAfterPreview = AppScreen.ID_CARD
         selectSource(
             PrintSource.IdCardSheet(
-                frontUri = frontUri,
-                backUri = backUri,
+                frontUri = front.printUri,
+                backUri = _idCardBack.value?.printUri,
                 scalePercent = scalePercent,
                 highContrastMono = highContrastMono,
             ),
@@ -990,8 +985,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                         isImageFileName(uri.toString())
                 }
                 if (imageUris.isNotEmpty()) {
-                    _idCardFrontUri.value = imageUris.getOrNull(0)
-                    _idCardBackUri.value = imageUris.getOrNull(1)
+                    _idCardFront.value = IdCardPhoto(imageUris.first())
+                    _idCardBack.value = imageUris.getOrNull(1)?.let { IdCardPhoto(it) }
                     _selectedSource.value = null
                     _previewBitmap.value = null
                     _currentScreen.value = AppScreen.ID_CARD

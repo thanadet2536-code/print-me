@@ -4,8 +4,6 @@ package io.printme.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -41,6 +39,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -64,9 +63,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,84 +82,95 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.exifinterface.media.ExifInterface
-import io.printme.app.render.DocumentPrintPipeline
+import io.printme.app.render.IdCardImageProcessor
+import io.printme.app.render.IdCardPhoto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun IdCardScreen(
-    frontUri: Uri?,
-    backUri: Uri?,
-    onFrontUriChange: (Uri?) -> Unit,
-    onBackUriChange: (Uri?) -> Unit,
-    onOpenPreview: (frontUri: Uri, backUri: Uri?, scalePercent: Int, highContrastMono: Boolean) -> Unit,
+internal fun IdCardScreen(
+    front: IdCardPhoto?,
+    back: IdCardPhoto?,
+    onFrontChange: (IdCardPhoto?) -> Unit,
+    onBackChange: (IdCardPhoto?) -> Unit,
+    onOpenPreview: (scalePercent: Int, highContrastMono: Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var scalePercent by rememberSaveable { mutableIntStateOf(100) }
     var highContrastMono by rememberSaveable { mutableStateOf(false) }
-    var pendingFrontCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var pendingBackCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingCameraIsFront by rememberSaveable { mutableStateOf(true) }
+    var scanUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var scanIsFront by rememberSaveable { mutableStateOf(true) }
+    var scanIsNewCapture by rememberSaveable { mutableStateOf(false) }
     var cameraErrorText by rememberSaveable { mutableStateOf<String?>(null) }
 
+    fun editPhoto(uri: Uri, isFront: Boolean, isNewCapture: Boolean = false) {
+        cameraErrorText = null
+        scanIsFront = isFront
+        scanIsNewCapture = isNewCapture
+        scanUri = uri
+    }
+
+    fun discardCapture(uri: Uri) {
+        scope.launch(Dispatchers.IO) { PrintMeCameraFileProvider.deleteTempCapture(context, uri) }
+    }
+
     val frontGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            cameraErrorText = null
-            onFrontUriChange(uri)
-        }
+        if (uri != null) editPhoto(uri, isFront = true)
     }
     val backGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            cameraErrorText = null
-            onBackUriChange(uri)
-        }
+        if (uri != null) editPhoto(uri, isFront = false)
     }
-    val frontCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success) {
-            pendingFrontCameraUri?.let {
-                cameraErrorText = null
-                onFrontUriChange(it)
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        pendingCameraUri?.let { uri ->
+            if (success) {
+                editPhoto(uri, isFront = pendingCameraIsFront, isNewCapture = true)
+            } else {
+                discardCapture(uri)
             }
         }
-        pendingFrontCameraUri = null
-    }
-    val backCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success) {
-            pendingBackCameraUri?.let {
-                cameraErrorText = null
-                onBackUriChange(it)
-            }
-        }
-        pendingBackCameraUri = null
+        pendingCameraUri = null
     }
 
-    val launchFrontCamera: () -> Unit = {
+    fun launchCamera(isFront: Boolean) {
+        if (pendingCameraUri != null) return
         try {
-            val uri = PrintMeCameraFileProvider.createTempCaptureUri(context, "id_front")
-            pendingFrontCameraUri = uri
-            frontCameraLauncher.launch(uri)
+            val uri = PrintMeCameraFileProvider.createTempCaptureUri(context, "id_card")
+            pendingCameraUri = uri
+            pendingCameraIsFront = isFront
+            cameraLauncher.launch(uri)
         } catch (_: ActivityNotFoundException) {
-            pendingFrontCameraUri = null
+            pendingCameraUri?.let(::discardCapture)
+            pendingCameraUri = null
             cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
         } catch (_: Exception) {
-            pendingFrontCameraUri = null
+            pendingCameraUri?.let(::discardCapture)
+            pendingCameraUri = null
             cameraErrorText = "เปิดกล้องไม่ได้ ลองถ่ายรูปอีกครั้งหรือใช้ปุ่มเลือกรูป"
         }
     }
 
-    val launchBackCamera: () -> Unit = {
-        try {
-            val uri = PrintMeCameraFileProvider.createTempCaptureUri(context, "id_back")
-            pendingBackCameraUri = uri
-            backCameraLauncher.launch(uri)
-        } catch (_: ActivityNotFoundException) {
-            pendingBackCameraUri = null
-            cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
-        } catch (_: Exception) {
-            pendingBackCameraUri = null
-            cameraErrorText = "เปิดกล้องไม่ได้ ลองถ่ายรูปอีกครั้งหรือใช้ปุ่มเลือกรูป"
+    scanUri?.let { uri ->
+        val previous = if (scanIsFront) front else back
+        key(uri, scanIsFront) {
+            IdCardScanDialog(
+                originalUri = uri,
+                title = if (scanIsFront) "ปรับภาพด้านหน้าบัตร" else "ปรับภาพด้านหลังบัตร",
+                previousPhoto = previous?.takeIf { it.originalUri == uri },
+                onConfirm = { photo ->
+                    if (scanIsFront) onFrontChange(photo) else onBackChange(photo)
+                    scanUri = null
+                },
+                onCancel = {
+                    if (scanIsNewCapture) discardCapture(uri)
+                    scanUri = null
+                },
+            )
         }
     }
 
@@ -183,13 +195,13 @@ fun IdCardScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Button(
-                        onClick = { frontUri?.let { onOpenPreview(it, backUri, scalePercent, highContrastMono) } },
-                        enabled = frontUri != null,
+                        onClick = { onOpenPreview(scalePercent, highContrastMono) },
+                        enabled = front != null,
                         modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 52.dp),
                     ) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (frontUri == null) "เพิ่มรูปด้านหน้าเพื่อดูตัวอย่าง" else "ดูตัวอย่างบนกระดาษ A4")
+                        Text(if (front == null) "เพิ่มรูปด้านหน้าเพื่อดูตัวอย่าง" else "ดูตัวอย่างบนกระดาษ A4")
                     }
                 }
             }
@@ -223,7 +235,7 @@ fun IdCardScreen(
                                 modifier = Modifier.semantics { heading() },
                             )
                             Text(
-                                "เพิ่มรูปด้านหน้าและด้านหลังได้ในแผ่นเดียว ระบบใส่มุมตัดให้อัตโนมัติ",
+                                "ปรับขอบและลดเงาของบัตรแต่ละด้านก่อนจัดลงกระดาษแผ่นเดียว",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -257,28 +269,30 @@ fun IdCardScreen(
                     context = context,
                     title = "ด้านหน้าบัตร",
                     emptyHint = "จำเป็นสำหรับจัดหน้ากระดาษ",
-                    uri = frontUri,
-                    onTakePhoto = launchFrontCamera,
+                    photo = front,
+                    onTakePhoto = { launchCamera(isFront = true) },
                     onPickGallery = {
                         frontGalleryPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
                     },
-                    onClear = if (frontUri != null) ({ onFrontUriChange(null) }) else null,
+                    onEdit = { front?.let { editPhoto(it.originalUri, isFront = true) } },
+                    onClear = { onFrontChange(null) },
                 )
 
                 IdCardSlotCard(
                     context = context,
                     title = "ด้านหลังบัตร",
                     emptyHint = "เว้นว่างได้หากพิมพ์เฉพาะด้านหน้า",
-                    uri = backUri,
-                    onTakePhoto = launchBackCamera,
+                    photo = back,
+                    onTakePhoto = { launchCamera(isFront = false) },
                     onPickGallery = {
                         backGalleryPicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
                     },
-                    onClear = if (backUri != null) ({ onBackUriChange(null) }) else null,
+                    onEdit = { back?.let { editPhoto(it.originalUri, isFront = false) } },
+                    onClear = { onBackChange(null) },
                 )
 
                 OutlinedCard(modifier = Modifier.fillMaxWidth()) {
@@ -347,26 +361,20 @@ private fun IdCardSlotCard(
     context: Context,
     title: String,
     emptyHint: String,
-    uri: Uri?,
+    photo: IdCardPhoto?,
     onTakePhoto: () -> Unit,
     onPickGallery: () -> Unit,
-    onClear: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onClear: () -> Unit,
 ) {
-    var displayName by remember(uri) { mutableStateOf("") }
+    val uri = photo?.printUri
     var thumb by remember(uri) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(uri) {
-        if (uri == null) {
-            displayName = ""
-            thumb = null
-        } else {
-            val loaded = withContext(Dispatchers.IO) {
-                val name = DocumentPrintPipeline.queryDisplayName(context, uri, "card.jpg")
-                val bmp = decodeCardThumbnail(context, uri, maxDim = 640)
-                name to bmp
+        if (uri != null) {
+            thumb = withContext(Dispatchers.IO) {
+                runCatching { IdCardImageProcessor.decode(context, uri, maxDimension = 640) }.getOrNull()
             }
-            displayName = loaded.first
-            thumb = loaded.second
         }
     }
 
@@ -396,12 +404,16 @@ private fun IdCardSlotCard(
                 ) {
                     Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                     Text(
-                        if (uri == null) emptyHint else "เพิ่มรูปแล้ว",
+                        when {
+                            photo == null -> emptyHint
+                            photo.corners != null -> "ปรับขอบแล้ว"
+                            else -> "ใช้รูปต้นฉบับ"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (onClear != null) {
+                if (photo != null) {
                     IconButton(onClick = onClear) {
                         Icon(Icons.Default.Close, contentDescription = "นำรูป$title ออก")
                     }
@@ -430,13 +442,11 @@ private fun IdCardSlotCard(
                         Icon(Icons.Default.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Text(
-                    displayName.ifBlank { uri.lastPathSegment ?: "รูปภาพที่เลือก" },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                TextButton(onClick = onEdit) {
+                    Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("ปรับขอบและแสง")
+                }
             }
 
             Row(
@@ -467,49 +477,5 @@ private fun IdCardSlotCard(
                 }
             }
         }
-    }
-}
-
-private fun decodeCardThumbnail(context: Context, uri: Uri, maxDim: Int): Bitmap? {
-    return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        } ?: return null
-
-        var sample = 1
-        while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
-            sample *= 2
-        }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val raw = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, opts)
-        } ?: return null
-
-        val orientation = try {
-            context.contentResolver.openInputStream(uri)?.use {
-                ExifInterface(it).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-        } catch (_: Exception) {
-            ExifInterface.ORIENTATION_NORMAL
-        }
-
-        val m = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
-            else -> return raw
-        }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        if (rotated !== raw) raw.recycle()
-        rotated
-    } catch (_: Exception) {
-        null
     }
 }

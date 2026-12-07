@@ -6,7 +6,7 @@
 
 ---
 
-## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.7.0` (USB OTG)
+## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.8.0` (USB OTG)
 
 ใช้โปรโตคอล **IVEC XML + Canon BJRaster3 (`ESC (` + PackBits)** สำหรับ Canon PIXMA รุ่นคลาสสิก, **PWG-over-IVEC (`IVEC V2` + `RaS2`)** สำหรับ Canon NCCe รุ่นใหม่, **Canon CAPT + Hi-SCoA** สำหรับ Canon Laser Shot LBP2900–LBP6000, **Brother InkTank BRJPC (JPEG-in-`'G'`)** และ **PWG Raster (`RaS2`)**, **ESC/P-R (`REMOTE1` + `setq`/`setj`/`dsnd` PackBits RGB3) + `@BDC ST2`** สำหรับ Epson L-Series/EcoTank, **Zenographics ZjStream (`-z2 -P -L0`) + ITU-T T.82 JBIG1** สำหรับ HP M12a/P1102, **`brlaser` (`@PJL` + Mode `1030m`)** สำหรับ Fuji Xerox P115b & Brother Laser, **QPDL v2 + Compression `0x11` (SpliX)** สำหรับ HP Laser 107a / Samsung SPL, และ **PCL 5e (`ESC *b2M` TIFF PackBits)** สำหรับเลเซอร์สำนักงาน:
 
@@ -28,7 +28,7 @@
 
 ---
 
-## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.7.0`)
+## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.8.0`)
 
 ### 1. การพิมพ์เอกสาร & ระบบจัดการหน้ากระดาษ
 - **3-Tab Bottom Navigation (`พิมพ์` / `บำรุงรักษา` / `ตั้งค่า`):**
@@ -36,7 +36,7 @@
   - แท็บ **บำรุงรักษา (`MaintenanceScreen`)** พร้อมจุดแจ้งเตือนหมึก/ซับหมึก, ปุ่มดูแลหัวพิมพ์สำหรับ Canon BJRaster3 และ **Canon IVEC XML V2 (G2020/G3020/TS3400)**, ปุ่ม Nozzle Check / ล้างหัวพิมพ์ปกติ + คู่มือหมึก **Epson 003 / Power Cleaning** สำหรับ **Epson EcoTank / L-Series**, การ์ดอ่านสถานะ + คู่มือหน้าเครื่องสำหรับ **Brother InkTank (`BROTHER_PJL`)**, และหน้าข้อมูลโทนเนอร์ & สถานะ **CAPT / PJL (`CANON_CAPT_STATUS` / `HP_PJL` / `LASER_PJL`)** พร้อมคู่มือแยกตามตระกูลสำหรับ **Canon LBP2900/3000/6000**, **HP M12a**, **Fuji Xerox P115b**, **Brother Laser**, **HP 107a / Samsung**, และ **PCL 5e**
   - แท็บ **ตั้งค่า (`SettingsScreen`)** รวมเครื่องพิมพ์/โปรไฟล์รุ่น/Diagnostics (`IvecPwg`, `BrotherInkjet`, `CanonCapt`, `UnsupportedUFRII`, `BrLaser`, `QPDL/SPL`, `PCL5e`), ค่าเริ่มต้นการพิมพ์, แบตเตอรี่เบื้องหลัง, `PrintService`, ประวัติงานพิมพ์ทั้งหมด (พร้อมปุ่มล้าง), และตัวอัปเดต GitHub
   - รับ **Share / Open With** (`ACTION_SEND`, `ACTION_VIEW`, และ `ACTION_SEND_MULTIPLE` สำหรับแชร์ภาพหน้า-หลังบัตรประชาชน) จาก LINE, Gallery, Files, Chrome และลงทะเบียนเป็น **Android System `PrintService`** *(พร้อมแปลง `PageRange` หน้าเลือกจาก Android system print dialog)*
-- **ID Card Copy (ถ่ายเอกสารบัตรประชาชน หน้า-หลัง ลง A4):** **ถ่ายรูปจากกล้องได้โดยตรง** (`TakePicture` + `PrintMeCameraFileProvider` โดยไม่ขอสิทธิ์ `CAMERA`) หรือเลือกจาก Photo Picker, จัดวางขนาด `85.6 × 54 มม.` (`100%` / `120%`) พร้อมมุมตัด, โหมดขาวดำคมชัด, และกดย้อนกลับจาก Preview แล้วกลับมาหน้าบัตรประชาชนได้ทันที
+- **ถ่ายเอกสารบัตรประชาชนหน้า–หลังลง A4:** ถ่ายจากกล้องหรือเลือกรูปที่มีอยู่ แอปจะตรวจขอบบัตรและแก้ภาพเอียง ให้ลากปรับทั้งสี่มุมและเลือกลดเงาในภาพก่อนจัดลง A4 การประมวลผลภาพทำบนเครื่อง เลือกพิมพ์ขนาดจริง `85.6 × 54 มม.` หรือขยายเป็น `120%` ได้ พร้อมเส้นช่วยตัดและโหมดขาวดำคมชัด
 - **2-Up Page Layout (`TWO_UP`) & Quiet Mode (`SetSilent` / `Epson US`):** พิมพ์ 2 หน้าต่อ 1 แผ่น และลดเสียงกลไกเครื่องพิมพ์ (Canon และ Epson)
 - **Interactive Print Preview (`PreviewScreen` + `PrintJobCalculator`):** ตัวอย่างขาวดำทันที 0ms (GPU `ColorFilter`), **Pinch-to-Zoom (1x–3x) / Pan / Double-Tap Zoom**, ปัดเปลี่ยนหน้า, แถบสลับเร็ว (`สี/ขาวดำ` + `- 1 ชุด +` ไม่โหลดภาพซ้ำ), ปุ่ม `"เฉพาะหน้านี้"`, debounce ช่วงหน้า, แคปชันอธิบายเส้นประขอบปลอดภัย, และปุ่ม `"พิมพ์เลย"` ทั้งในแถบล่างและใน `ModalBottomSheet`
 - **ประหยัดแรม (Banded Streaming):** เรนเดอร์ทีละแถบ 256 บรรทัด ป้องกัน OOM แม้พิมพ์หลายหน้า (รวมสตรีม **PWG-over-IVEC** สำหรับ Canon NCCe, **Canon CAPT Hi-SCoA** สำหรับ LBP2900/3000/6000, **Brother InkTank BRJPC & PWG Raster**, **JBIG1** สำหรับ HP ZjStream, **ESC/P-R PackBits RGB3** สำหรับ Epson, **`brlaser` Mode `1030m`** สำหรับ Fuji Xerox / Brother, **QPDL v2 Algo `0x11`** สำหรับ HP 107a / Samsung, และ **PCL 5e TIFF PackBits** สำหรับเลเซอร์สำนักงาน)
@@ -119,7 +119,7 @@ Android อนุญาตให้ติดตั้ง APK เวอร์ช�
    ```
 2. ใส่ใน GitHub Repository **Settings → Secrets and variables → Actions**:
    - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`printme`), `KEY_PASSWORD`
-3. เมื่อออกรุ่นใหม่ ให้เพิ่ม `versionCode` และตั้ง `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag ของรุ่นนั้น เช่น `git tag v0.7.0 && git push origin v0.7.0` จากนั้น `.github/workflows/release.yml` จะตรวจสอบเวอร์ชัน รันชุดทดสอบ บิลด์และเซ็น APK ตรวจสิทธิ์ของรุ่น Offline และอัปโหลดไฟล์พร้อม SHA-256 ไปยัง GitHub Releases
+3. เมื่อออกรุ่นใหม่ ให้เพิ่ม `versionCode` และตั้ง `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag ของรุ่นนั้น เช่น `git tag v0.8.0 && git push origin v0.8.0` จากนั้น `.github/workflows/release.yml` จะตรวจสอบเวอร์ชัน รันชุดทดสอบ บิลด์และเซ็น APK ตรวจสิทธิ์ของรุ่น Offline และอัปโหลดไฟล์พร้อม SHA-256 ไปยัง GitHub Releases
 
 ---
 

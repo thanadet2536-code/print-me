@@ -3,7 +3,6 @@ package io.printme.app.render
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -15,7 +14,6 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import androidx.exifinterface.media.ExifInterface
 import io.printme.canonbjl.BrLaserEncoder
 import io.printme.canonbjl.BrotherBrjpcEncoder
 import io.printme.canonbjl.BrotherInkjetPwgEncoder
@@ -1017,47 +1015,6 @@ object DocumentPrintPipeline {
         }
     }
 
-    private fun decodeOrientedBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        } ?: throw IOException("ไม่สามารถเปิดไฟล์รูปภาพได้")
-
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > maxDim * 2 || bounds.outHeight / sampleSize > maxDim * 2) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val raw = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        } ?: throw IOException("ไม่สามารถถอดรหัสรูปภาพได้")
-
-        val orientation = try {
-            context.contentResolver.openInputStream(uri)?.use {
-                ExifInterface(it).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-        } catch (_: Exception) {
-            ExifInterface.ORIENTATION_NORMAL
-        }
-
-        val m = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
-            else -> return raw
-        }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        if (rotated !== raw) raw.recycle()
-        return rotated
-    }
+    private fun decodeOrientedBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap =
+        decodeOrientedBitmap(context, uri, sampleLimit = 2L * maxDim)
 }
