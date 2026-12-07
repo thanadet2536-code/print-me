@@ -474,8 +474,8 @@ class SamsungQpdlEncoderTest {
         edgeCases += ByteArray(64) { it.toByte() }
         edgeCases += ByteArray(128) { (it * 3).toByte() }
         edgeCases += ByteArray(129) { (it * 7).toByte() }
-        // Periodic stride 256 so offset=1 is NOT in top-64 and must be inserted at ptrArray[63]
-        edgeCases += ByteArray(16384) { (it and 0xFF).toByte() }
+        // Periodic stride 4 gives 511 matching offsets in 1 until 0x800, so offset=1 is evicted and forced into ptrArray[63]
+        edgeCases += ByteArray(16384) { (it and 3).toByte() }
         // Match lengths crossing 130/131 (9-bit lenCode bit 7) and 514/515 (MAX_COMPRESSED_BYTES)
         edgeCases += ByteArray(130) { 'A'.code.toByte() } +
             ByteArray(131) { 'B'.code.toByte() } +
@@ -498,9 +498,9 @@ class SamsungQpdlEncoderTest {
             assertArrayEquals("Algo0x11 round-trip failed for edge case $idx (len=${raw.size})", raw, dec)
         }
 
-        // Verify ptrArray[63] == 1 fallback triggered for stride-256 periodic input
-        val stride256Comp = Algo0x11.compress(edgeCases[7])
-        assertEquals(1, readLe16(stride256Comp, 4 + 63 * 2))
+        // Verify ptrArray[63] == 1 fallback triggered for stride-4 periodic input
+        val stride4Comp = Algo0x11.compress(edgeCases[7])
+        assertEquals(1, readLe16(stride4Comp, 4 + 63 * 2))
 
         // 2. Full encoder round-trip with a 128-row pseudo-random high-entropy band
         val baos = ByteArrayOutputStream()
