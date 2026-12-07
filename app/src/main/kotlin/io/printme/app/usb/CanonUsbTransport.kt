@@ -253,8 +253,8 @@ class CanonUsbTransport private constructor(
     }
 
     fun createCaptChannel(
-        cancelled: () -> Boolean,
         @Suppress("UNUSED_PARAMETER") expectedVariant: CanonCaptModelVariant? = null,
+        cancelled: () -> Boolean,
     ): CaptPacketChannel = object : CaptPacketChannel {
         private val captOut = outputStream(cancelled)
 
