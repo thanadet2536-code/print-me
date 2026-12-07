@@ -24,8 +24,10 @@ import io.printme.app.prefs.PrintMePreferences
 import io.printme.app.render.DocumentPrintPipeline
 import io.printme.app.usb.CanonUsbTransport
 import io.printme.app.usb.JobCancelledException
+import io.printme.app.usb.PrinterTargetIdentity
 import io.printme.app.usb.UsbSessionLock
-import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.CanonMaintenance
+import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
@@ -42,6 +44,7 @@ class PrintMeService : PrintService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cancelFlags = ConcurrentHashMap<PrintJobId, AtomicBoolean>()
+    private val discoveredTargets = ConcurrentHashMap<String, PrinterTargetIdentity>()
     private lateinit var prefs: PrintMePreferences
 
     override fun onCreate() {
@@ -63,17 +66,26 @@ class PrintMeService : PrintService() {
     override fun onPrintJobQueued(printJob: PrintJob) {
         val jobId = printJob.id
         val localPrinterId = printJob.info.printerId?.localId
-        val device = CanonUsbTransport.listConnectedPrinters(this)
-            .firstOrNull { it.deviceName == localPrinterId }
-            ?: CanonUsbTransport.listConnectedPrinters(this).firstOrNull()
-
-        if (device == null) {
-            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
-            return
+        val targetIdentity = localPrinterId?.let { discoveredTargets[it] } ?: run {
+            val connected = CanonUsbTransport.listConnectedPrinters(this)
+            val matchedDev = if (localPrinterId != null) {
+                connected.firstOrNull { it.deviceName == localPrinterId }
+            } else {
+                connected.singleOrNull()
+            }
+            matchedDev?.let { dev ->
+                val (det, _) = CanonUsbTransport.probePrinterInfo(this, dev)
+                PrinterTargetIdentity(
+                    vendorId = dev.vendorId,
+                    productId = dev.productId,
+                    serial = det.serial,
+                    lastDeviceName = dev.deviceName,
+                )
+            }
         }
 
-        if (!CanonUsbTransport.usbManager(this).hasPermission(device)) {
-            printJob.block("กรุณาเปิดแอป PrintMe เพื่อกดอนุญาตการเชื่อมต่อ USB ก่อน")
+        if (targetIdentity == null) {
+            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
             return
         }
 
@@ -83,10 +95,37 @@ class PrintMeService : PrintService() {
             return
         }
 
-        val (detected, _) = CanonUsbTransport.probePrinterInfo(this, device)
-        val devKey = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { "noserial" }}"
-        val profile = prefs.getProfileOverride(devKey) ?: detected.profile
-        val printerName = detected.modelName.ifBlank { profile.displayName }
+        val preflightDevice = CanonUsbTransport.resolveTargetDevice(this, targetIdentity)
+        if (preflightDevice == null) {
+            try {
+                pipeFd.close()
+            } catch (_: Exception) {
+            }
+            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+            return
+        }
+
+        if (!CanonUsbTransport.usbManager(this).hasPermission(preflightDevice)) {
+            try {
+                pipeFd.close()
+            } catch (_: Exception) {
+            }
+            printJob.block("กรุณาเปิดแอป PrintMe เพื่อกดอนุญาตการเชื่อมต่อ USB ก่อน")
+            return
+        }
+
+        val (preflightDetected, _) = CanonUsbTransport.probePrinterInfo(this, preflightDevice)
+        if (CanonMaintenance.isUnsupportedNcceModel(preflightDetected)) {
+            try {
+                pipeFd.close()
+            } catch (_: Exception) {
+            }
+            printJob.fail("เครื่องรุ่นนี้ (${preflightDetected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+            return
+        }
+
+        val preflightDevKey = "${preflightDevice.vendorId}_${preflightDevice.productId}_${preflightDetected.serial.ifBlank { "noserial" }}"
+        val preflightProfile = prefs.getProfileOverride(preflightDevKey) ?: preflightDetected.profile
 
         val attrs = printJob.info.attributes
         val paper = mapMediaSize(attrs.mediaSize)
@@ -99,19 +138,12 @@ class PrintMeService : PrintService() {
             !wantColor && want600 -> PrintMode.STANDARD_600_MONO
             else -> PrintMode.FAST_300_MONO
         }
-        val safeMargin = if (printJob.hasAdvancedOption(PrintOptionsActivity.OPT_SAFE_MARGIN)) {
+        val hasExplicitSafeOpt = printJob.hasAdvancedOption(PrintOptionsActivity.OPT_SAFE_MARGIN)
+        val explicitSafeOpt = if (hasExplicitSafeOpt) {
             printJob.getAdvancedIntOption(PrintOptionsActivity.OPT_SAFE_MARGIN) != 0
         } else {
-            prefs.getSafeBottomMargin(profile.defaultSafeBottomMargin)
+            false
         }
-
-        val options = PrintOptions(
-            paperSize = paper,
-            printMode = printMode,
-            copies = printJob.info.copies.coerceIn(1, 99),
-            safeBottomMargin = safeMargin,
-            quietMode = prefs.getQuietMode(),
-        )
         val jobTitle = printJob.info.label?.takeIf { it.isNotBlank() } ?: "เอกสารจากระบบ Android"
 
         val cancelFlag = AtomicBoolean(false)
@@ -124,13 +156,78 @@ class PrintMeService : PrintService() {
                 setReferenceCounted(false)
             }
             var lastTotalPages = 0
+            var printerName = preflightDetected.modelName.ifBlank { preflightProfile.displayName }
             try {
-                wakeLock.acquire(45 * 60 * 1000L)
+                wakeLock.acquire(WAKELOCK_TIMEOUT_MS)
                 UsbSessionLock.withSession {
+                    val device = CanonUsbTransport.resolveTargetDevice(this@PrintMeService, targetIdentity)
+                    if (device == null) {
+                        mainHandler.post {
+                            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+                        }
+                        return@withSession
+                    }
+                    if (!CanonUsbTransport.usbManager(this@PrintMeService).hasPermission(device)) {
+                        mainHandler.post {
+                            printJob.block("กรุณาเปิดแอป PrintMe เพื่อกดอนุญาตการเชื่อมต่อ USB ก่อน")
+                        }
+                        return@withSession
+                    }
+
+                    var (detected, _) = CanonUsbTransport.probePrinterInfo(this@PrintMeService, device)
+                    if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
+                        mainHandler.post {
+                            printJob.fail("เครื่องรุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+                        }
+                        return@withSession
+                    }
+
                     var transport: CanonUsbTransport? = null
                     try {
                         val openedTransport = CanonUsbTransport.open(this@PrintMeService, device)
                         transport = openedTransport
+
+                        if (detected.rawDeviceId.isEmpty()) {
+                            val rawDevId = try {
+                                openedTransport.readDeviceId()
+                            } catch (_: Exception) {
+                                ""
+                            }
+                            if (rawDevId.isNotEmpty()) {
+                                detected = CanonModelDetector.detect(
+                                    vendorId = device.vendorId,
+                                    productId = device.productId,
+                                    deviceId = rawDevId,
+                                    fallbackProductName = device.productName.orEmpty(),
+                                )
+                                UsbSessionLock.putCachedInfo(CanonUsbTransport.cacheKey(device), detected)
+                            }
+                        }
+
+                        val devKey = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { "noserial" }}"
+                        val profile = prefs.getProfileOverride(devKey) ?: detected.profile
+                        printerName = detected.modelName.ifBlank { profile.displayName }
+
+                        if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
+                            mainHandler.post {
+                                printJob.fail("เครื่องรุ่นนี้ ($printerName) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+                            }
+                            return@withSession
+                        }
+
+                        val safeMargin = if (hasExplicitSafeOpt) {
+                            explicitSafeOpt
+                        } else {
+                            prefs.getSafeBottomMargin(profile.defaultSafeBottomMargin)
+                        }
+                        val options = PrintOptions(
+                            paperSize = paper,
+                            printMode = printMode,
+                            copies = printJob.info.copies.coerceIn(1, 99),
+                            safeBottomMargin = safeMargin,
+                            quietMode = prefs.getQuietMode(),
+                        )
+
                         openedTransport.onStatus = { status ->
                             if (status.isPaperOut || status.isCoverOpen || status.isPaperJam) {
                                 mainHandler.post {
@@ -138,10 +235,18 @@ class PrintMeService : PrintService() {
                                         printJob.block(status.humanMessage)
                                     }
                                 }
+                            } else if (!status.isError) {
+                                mainHandler.post {
+                                    if (printJob.isBlocked) {
+                                        printJob.start()
+                                    }
+                                }
                             }
                         }
                         openedTransport.startStatusReader()
-                        openedTransport.ensureListening()
+                        openedTransport.prepareForPrintJob(
+                            cancelled = { cancelFlag.get() },
+                        )
 
                         val out = openedTransport.outputStream { cancelFlag.get() }
                         pipeFd.use { fd ->
@@ -154,6 +259,10 @@ class PrintMeService : PrintService() {
                                 onSync = { stage -> openedTransport.awaitSync(stage) },
                                 onProgress = { cur, total, _ ->
                                     if (total > 0) lastTotalPages = total
+                                    try {
+                                        wakeLock.acquire(WAKELOCK_TIMEOUT_MS)
+                                    } catch (_: Exception) {
+                                    }
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                                         mainHandler.post {
                                             if (total > 0 && printJob.isStarted) {
@@ -162,6 +271,13 @@ class PrintMeService : PrintService() {
                                         }
                                     }
                                 },
+                                cancelled = { cancelFlag.get() },
+                            )
+                        }
+
+                        if (!cancelFlag.get()) {
+                            openedTransport.awaitPrinterIdleAfterJob(
+                                maxWaitMs = 45_000L,
                                 cancelled = { cancelFlag.get() },
                             )
                         }
@@ -203,7 +319,7 @@ class PrintMeService : PrintService() {
                                 timestampMs = System.currentTimeMillis(),
                                 title = jobTitle,
                                 printerName = printerName,
-                                pagesInfo = "${paper.id.uppercase()} • ${options.copies} ชุด",
+                                pagesInfo = "${paper.id.uppercase()} • ${printJob.info.copies.coerceIn(1, 99)} ชุด",
                                 success = false,
                             ),
                         )
@@ -216,7 +332,7 @@ class PrintMeService : PrintService() {
                                 timestampMs = System.currentTimeMillis(),
                                 title = jobTitle,
                                 printerName = printerName,
-                                pagesInfo = "${paper.id.uppercase()} • ${options.copies} ชุด",
+                                pagesInfo = "${paper.id.uppercase()} • ${printJob.info.copies.coerceIn(1, 99)} ชุด",
                                 success = false,
                             ),
                         )
@@ -313,7 +429,10 @@ class PrintMeService : PrintService() {
             val removed = knownDevices.keys.filter { it !in newIds }.map { generatePrinterId(it) }
             if (removed.isNotEmpty()) {
                 removePrinters(removed)
-                knownDevices.keys.removeAll(removed.map { it.localId }.toSet())
+                removed.forEach {
+                    knownDevices.remove(it.localId)
+                    discoveredTargets.remove(it.localId)
+                }
             }
 
             val updated = mutableListOf<PrinterInfo>()
@@ -329,6 +448,12 @@ class PrintMeService : PrintService() {
         private fun buildPrinterInfo(dev: UsbDevice): PrinterInfo {
             val printerId = generatePrinterId(dev.deviceName)
             val (detected, _) = CanonUsbTransport.probePrinterInfo(this@PrintMeService, dev)
+            discoveredTargets[printerId.localId] = PrinterTargetIdentity(
+                vendorId = dev.vendorId,
+                productId = dev.productId,
+                serial = detected.serial,
+                lastDeviceName = dev.deviceName,
+            )
             val devKey = "${dev.vendorId}_${dev.productId}_${detected.serial.ifBlank { "noserial" }}"
             val profile = prefs.getProfileOverride(devKey) ?: detected.profile
 
@@ -346,11 +471,16 @@ class PrintMeService : PrintService() {
                 .build()
 
             val hasPerm = CanonUsbTransport.usbManager(this@PrintMeService).hasPermission(dev)
-            val status = if (hasPerm) PrinterInfo.STATUS_IDLE else PrinterInfo.STATUS_UNAVAILABLE
-            val desc = if (hasPerm) {
-                "USB • ${profile.displayName}"
+            val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(detected)
+            val status = if (hasPerm && !isNcceUnsupported) {
+                PrinterInfo.STATUS_IDLE
             } else {
-                "ยังไม่ได้อนุญาต USB (เปิดแอป PrintMe เพื่ออนุญาต)"
+                PrinterInfo.STATUS_UNAVAILABLE
+            }
+            val desc = when {
+                isNcceUnsupported -> "รุ่น NCCe ยังไม่รองรับในเวอร์ชันนี้"
+                hasPerm -> "USB • ${profile.displayName}"
+                else -> "ยังไม่ได้อนุญาต USB (เปิดแอป PrintMe เพื่ออนุญาต)"
             }
 
             return PrinterInfo.Builder(printerId, detected.modelName, status)
@@ -358,5 +488,9 @@ class PrintMeService : PrintService() {
                 .setCapabilities(caps)
                 .build()
         }
+    }
+
+    companion object {
+        private const val WAKELOCK_TIMEOUT_MS = 30 * 60 * 1000L
     }
 }

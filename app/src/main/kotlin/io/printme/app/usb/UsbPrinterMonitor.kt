@@ -10,11 +10,17 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.DetectedPrinterInfo
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 data class ConnectedPrinterUi(
     val device: UsbDevice,
@@ -35,7 +41,13 @@ class UsbPrinterMonitor(
     private val _printers = MutableStateFlow<List<ConnectedPrinterUi>>(emptyList())
     val printers: StateFlow<List<ConnectedPrinterUi>> = _printers.asStateFlow()
 
+    private val ioDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scopeLock = Any()
+    private var monitorScope: CoroutineScope = createScope()
+    private val refreshSeq = AtomicLong(0L)
     private var registered = false
+
+    private fun createScope(): CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -43,50 +55,84 @@ class UsbPrinterMonitor(
                 UsbManager.ACTION_USB_DEVICE_ATTACHED,
                 UsbManager.ACTION_USB_DEVICE_DETACHED,
                 CanonUsbTransport.ACTION_USB_PERMISSION -> {
-                    refreshSync()
+                    requestRefresh()
                 }
             }
         }
     }
 
     fun start() {
-        if (!registered) {
-            val filter = IntentFilter().apply {
-                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
-                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-                addAction(CanonUsbTransport.ACTION_USB_PERMISSION)
+        synchronized(scopeLock) {
+            if (!monitorScope.isActive) {
+                monitorScope = createScope()
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                appContext.registerReceiver(receiver, filter)
+            if (!registered) {
+                val filter = IntentFilter().apply {
+                    addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                    addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                    addAction(CanonUsbTransport.ACTION_USB_PERMISSION)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    appContext.registerReceiver(receiver, filter)
+                }
+                registered = true
             }
-            registered = true
         }
-        refreshSync()
+        requestRefresh()
     }
 
     fun stop() {
-        if (registered) {
-            try {
-                appContext.unregisterReceiver(receiver)
-            } catch (_: Exception) {
+        synchronized(scopeLock) {
+            if (registered) {
+                try {
+                    appContext.unregisterReceiver(receiver)
+                } catch (_: Exception) {
+                }
+                registered = false
             }
-            registered = false
+            monitorScope.cancel()
         }
     }
 
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        refreshSync()
+    fun requestRefresh() {
+        val seq = refreshSeq.incrementAndGet()
+        val scope = synchronized(scopeLock) { monitorScope }
+        if (!scope.isActive) return
+        scope.launch {
+            val result = probeConnectedPrinters()
+            if (seq == refreshSeq.get()) {
+                _printers.value = result
+            }
+        }
+    }
+
+    suspend fun refresh() {
+        val seq = refreshSeq.incrementAndGet()
+        val result = withContext(ioDispatcher) {
+            probeConnectedPrinters()
+        }
+        if (seq == refreshSeq.get()) {
+            _printers.value = result
+        }
     }
 
     fun refreshSync() {
+        val seq = refreshSeq.incrementAndGet()
+        val result = probeConnectedPrinters()
+        if (seq == refreshSeq.get()) {
+            _printers.value = result
+        }
+    }
+
+    private fun probeConnectedPrinters(): List<ConnectedPrinterUi> {
         val mgr = CanonUsbTransport.usbManager(appContext)
         val devices = CanonUsbTransport.listConnectedPrinters(appContext)
         val activeCacheKeys = devices.map { CanonUsbTransport.cacheKey(it) }.toSet()
         CanonUsbTransport.clearDisconnectedCache(activeCacheKeys)
-        _printers.value = devices.map { dev ->
+        return devices.map { dev ->
             val hasPerm = mgr.hasPermission(dev)
             val (detected, ifaces) = CanonUsbTransport.probePrinterInfo(appContext, dev)
             val key = "${dev.vendorId}_${dev.productId}_${detected.serial.ifBlank { "noserial" }}"

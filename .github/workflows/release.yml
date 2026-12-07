@@ -7,8 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Release tag (e.g. v0.2.1)"
         required: false
+      allow_debug_test_build:
+        description: "Allow unsigned debug test build when keystore secrets are not configured"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   release:
@@ -19,6 +24,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify release tag matches app/build.gradle.kts versionName
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION_NAME=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
+          if [ -z "$VERSION_NAME" ]; then
+            echo "ERROR: Could not extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          EXPECTED_TAG="v${VERSION_NAME}"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "ERROR: RELEASE_TAG '$RELEASE_TAG' does not match app/build.gradle.kts versionName ('$EXPECTED_TAG')!"
+            exit 1
+          fi
+          echo "Verified RELEASE_TAG=$RELEASE_TAG matches versionName=$VERSION_NAME"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -32,19 +53,25 @@ jobs:
       - name: Run tests before building release
         run: ./gradlew :core:canon-bjl:test :app:testOfflineDebugUnitTest :app:testGithubDebugUnitTest
 
-      - name: Decode release keystore (if configured)
+      - name: Decode release keystore (fail closed unless allow_debug_test_build=true)
         id: keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_DEBUG_TEST_BUILD: ${{ inputs.allow_debug_test_build }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
             echo "has_keystore=true" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_DEBUG_TEST_BUILD" = "true" ]; then
+            echo "WARNING: Keystore not configured; continuing with debug test build because allow_debug_test_build=true."
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ERROR: KEYSTORE_BASE64 secret is missing! Refusing to publish unsigned/debug release."
+            exit 1
           fi
 
-      - name: Build release APKs (signed if keystore secret is present, else unsigned)
+      - name: Build release APKs (signed release when keystore is present, else debug test build)
         env:
           PRINTME_KEYSTORE_PATH: ${{ steps.keystore.outputs.has_keystore == 'true' && format('{0}/release.jks', runner.temp) || '' }}
           PRINTME_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -66,10 +93,33 @@ jobs:
             sha256sum "$f" > "${f}.sha256"
           done
 
+      - name: Verify offline APK has zero INTERNET / installer permissions
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            OFFLINE_APK="print-me-${RELEASE_TAG}-offline.apk"
+          else
+            OFFLINE_APK="print-me-${RELEASE_TAG}-offline-debug.apk"
+          fi
+          if [ ! -f "$OFFLINE_APK" ]; then
+            echo "ERROR: Missing offline APK: $OFFLINE_APK"
+            exit 1
+          fi
+          echo "=== $OFFLINE_APK permissions ==="
+          OFFLINE_PERMS=$("$AAPT2" dump permissions "$OFFLINE_APK")
+          echo "$OFFLINE_PERMS"
+          if echo "$OFFLINE_PERMS" | grep -qE "android.permission.INTERNET|REQUEST_INSTALL_PACKAGES"; then
+            echo "ERROR: Unexpected network or install permission in $OFFLINE_APK!"
+            exit 1
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
+          prerelease: ${{ steps.keystore.outputs.has_keystore != 'true' }}
           generate_release_notes: true
           files: |
             print-me-*.apk

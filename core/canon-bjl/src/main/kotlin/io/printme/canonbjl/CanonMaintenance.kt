@@ -72,13 +72,42 @@ object CanonMaintenance {
     const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
 
     private val IVEC_PIDS = setOf(0x183A, 0x1839, 0x183B)
-    private val IVEC_MODEL_REGEX = Regex("G[1234]010|G[1234]0[267]0|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
-    private val IVEC_MAINTENANCE_ACTIONS = setOf(
-        MaintenanceAction.NOZZLE_CHECK,
-        MaintenanceAction.CLEAN_REGULAR,
-        MaintenanceAction.CLEAN_DEEP,
-    )
+    private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
+    private val NCCE_MODEL_REGEX = Regex("G[1234]0[267]0|TS3[34]\\d\\d|TR4[56]\\d\\d", RegexOption.IGNORE_CASE)
     private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
+
+    fun isUnsupportedNcceModel(detected: DetectedPrinterInfo): Boolean {
+        return (detected.isNewerNcceModel && !detected.supportsBjraster3) ||
+            NCCE_MODEL_REGEX.containsMatchIn(detected.modelName)
+    }
+
+    fun isActionSupported(
+        action: MaintenanceAction,
+        resolvedProtocol: MaintenanceProtocol,
+    ): Boolean {
+        if (resolvedProtocol == MaintenanceProtocol.IVEC_XML) {
+            return action == MaintenanceAction.STATUS_REFRESH ||
+                action == MaintenanceAction.NOZZLE_CHECK ||
+                action == MaintenanceAction.CLEAN_REGULAR ||
+                action == MaintenanceAction.CLEAN_DEEP
+        }
+        return true
+    }
+
+    fun unsupportedActionReasonThai(
+        action: MaintenanceAction,
+        resolvedProtocol: MaintenanceProtocol,
+    ): String? {
+        if (isActionSupported(action, resolvedProtocol)) return null
+        val buttonHint = when (action) {
+            MaintenanceAction.ROLLER_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 6 แทน"
+            MaintenanceAction.BOTTOM_PLATE_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 7 แทน"
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF -> "ให้ตั้งค่าผ่านหน้าจอ/เมนูเครื่องพิมพ์หรือ Web UI ของเครื่องแทน (ส่ง Quiet Mode ต่อชิ้นงานได้ตอนพิมพ์ผ่าน BJRaster3)"
+            else -> "โปรดใช้เมนูกดปุ่มบนตัวเครื่องพิมพ์แทน"
+        }
+        return "โปรโตคอล IVEC XML (cmdtocanonij3) ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — $buttonHint"
+    }
 
     fun resolveProtocol(
         profile: CanonModelProfile,
@@ -114,8 +143,15 @@ object CanonMaintenance {
             resolvedProtocol
         }
 
+        if (!isActionSupported(action, effectiveProtocol)) {
+            throw IllegalArgumentException(
+                unsupportedActionReasonThai(action, effectiveProtocol)
+                    ?: "Unsupported maintenance action $action for $effectiveProtocol",
+            )
+        }
+
         val out = ByteArrayOutputStream()
-        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML && action in IVEC_MAINTENANCE_ACTIONS) {
+        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML) {
             val startXml =
                 """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description></ivec:param_set></ivec:contents></cmd>"""
             val startBytes = startXml.toByteArray(Charsets.US_ASCII)
@@ -129,7 +165,10 @@ object CanonMaintenance {
                     val cleanType = if (action == MaintenanceAction.CLEAN_DEEP) "deep" else "regular"
                     """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>Cleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:inkgroup>${inkGroup.ivecValue}</ivec:inkgroup><ivec:type>$cleanType</ivec:type><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
                 }
-                else -> ""
+                else -> throw IllegalArgumentException(
+                    unsupportedActionReasonThai(action, effectiveProtocol)
+                        ?: "Unsupported maintenance action $action for $effectiveProtocol",
+                )
             }
             val endXml =
                 """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>EndJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
@@ -210,9 +249,19 @@ object CanonMaintenance {
                         stepsThai = "หลังเติมหมึกจนเต็มขีดบนแล้ว หากหน้าจอขึ้น E16 หรือ Support Code 1688 ให้กดปุ่ม Stop/Cancel ค้างไว้อย่างน้อย 5 วินาที หรือใช้เมนูเลข 8 ตามรุ่น",
                     ),
                     HardwareGuideEntry(
+                        codeOrSignal = "เลข 9",
+                        title = "ตั้งค่าโหมดเสริม / Wi-Fi Direct (ตามรุ่นย่อย)",
+                        stepsThai = "ใช้ปรับโหมดการเชื่อมต่อหรือค่าพิเศษในบางรุ่นย่อยที่รองรับ Wi-Fi (เช่น G3010/G4010) ให้ดูเมนูคู่กับคู่มือรุ่นนั้นๆ",
+                    ),
+                    HardwareGuideEntry(
                         codeOrSignal = "เลข 10",
                         title = "ไล่อากาศสายหมึก (Ink Flush / System Cleaning)",
                         stepsThai = "ใช้เมื่อสายหมึกมีฟองอากาศหรือหมึกขาดช่วงรุนแรง กดปุ่มเครื่องมือจนขึ้นเลข 10 -> กด Black/Color (ใช้เวลา ~10 นาทีและเปลืองหมึกมาก ห้ามถอดปลั๊กระหว่างทำ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "เลข 11",
+                        title = "พิมพ์ข้อมูลเครือข่าย (Network Config / Serial / MAC)",
+                        stepsThai = "สำหรับรุ่นที่มี Wi-Fi (เช่น G3010 / G4010): ใส่กระดาษ A4 -> กดปุ่มเครื่องมือจนจอขึ้นเลข 11 -> กด Black/Color เพื่อพิมพ์ค่า IP, MAC และ Serial Number",
                     ),
                 ),
             )

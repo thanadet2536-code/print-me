@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
                 val options by viewModel.options.collectAsState()
                 val previewBitmap by viewModel.previewBitmap.collectAsState()
                 val previewLoading by viewModel.previewLoading.collectAsState()
+                val isEnqueueing by viewModel.isEnqueueing.collectAsState()
                 val previewPageIndex by viewModel.previewPageIndex.collectAsState()
                 val totalPages by viewModel.totalPages.collectAsState()
                 val githubRepo by viewModel.githubRepo.collectAsState()
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
                                 totalPages = totalPages,
                                 printers = printers,
                                 jobState = jobState,
+                                isEnqueueing = isEnqueueing,
                                 onBack = viewModel::closePreview,
                                 onPageChange = viewModel::setPreviewPage,
                                 onUpdateOptions = viewModel::updateOptions,

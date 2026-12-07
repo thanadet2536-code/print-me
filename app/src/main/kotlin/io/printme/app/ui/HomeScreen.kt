@@ -73,6 +73,7 @@ import io.printme.app.service.ActivePrintJobState
 import io.printme.app.update.AppUpdater
 import io.printme.app.update.ReleaseInfo
 import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.MaintenanceProtocol
 import java.text.SimpleDateFormat
@@ -124,7 +125,7 @@ fun HomeScreen(
                     Column {
                         Text("PrintMe", fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (AppUpdater.isSupported) {
+                            text = if (BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported) {
                                 "v${BuildConfig.VERSION_NAME} • ไร้โฆษณา • GitHub Updater"
                             } else {
                                 "v${BuildConfig.VERSION_NAME} • ไร้โฆษณา • 100% Offline"
@@ -249,8 +250,11 @@ fun HomeScreen(
                     "แจ้งเตือนซับหมึกใกล้เต็ม/เต็ม — แตะเพื่อดูรายละเอียด"
                 jobState.latestStatus?.isInkLowOrOut == true ->
                     "แจ้งเตือนหมึกใกล้หมด/ไม่ทราบระดับ — แตะเพื่อตรวจเช็ก"
-                deepCleanRestRemainingSec > 0L ->
-                    "กำลังนับถอยหลังพักหัวพิมพ์หลัง Deep Clean (${deepCleanRestRemainingSec / 60} นาที)"
+                deepCleanRestRemainingSec > 0L -> {
+                    val mins = deepCleanRestRemainingSec / 60L
+                    val secs = deepCleanRestRemainingSec % 60L
+                    String.format(Locale.US, "กำลังนับถอยหลังพักหัวพิมพ์หลัง Deep Clean (%02d:%02d นาที)", mins, secs)
+                }
                 else ->
                     "เช็กหมึกสด พิมพ์ลายเช็กหัว ล้างหัวพิมพ์ปกติ/ขั้นลึก ล้างลูกยาง และคู่มือกดปุ่มหน้าเครื่อง"
             }
@@ -351,7 +355,7 @@ fun HomeScreen(
                 Icon(Icons.Default.SystemUpdate, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (AppUpdater.isSupported) {
+                    if (BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported) {
                         "เช็กและอัปเดตเวอร์ชันใหม่จาก GitHub"
                     } else {
                         "ดูวิธีอัปเดตแอปอัตโนมัติ (Obtainium / รุ่น GitHub)"
@@ -778,6 +782,7 @@ private fun ConnectedPrinterCard(
     onOpenDiagnostics: () -> Unit,
 ) {
     var profileMenuExpanded by remember { mutableStateOf(false) }
+    val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(printer.detected)
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -785,7 +790,11 @@ private fun ConnectedPrinterCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Usb, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Icon(
+                    Icons.Default.Usb,
+                    contentDescription = null,
+                    tint = if (isNcceUnsupported) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(printer.detected.modelName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -795,10 +804,14 @@ private fun ConnectedPrinterCard(
                             "USB 0x%04X:0x%04X • %s",
                             printer.device.vendorId,
                             printer.device.productId,
-                            if (printer.hasPermission) "พร้อมพิมพ์" else "รออนุญาต USB",
+                            when {
+                                isNcceUnsupported -> "ยังไม่รองรับ (NCCe)"
+                                printer.hasPermission -> "พร้อมพิมพ์"
+                                else -> "รออนุญาต USB"
+                            },
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (printer.hasPermission) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                        color = if (printer.hasPermission && !isNcceUnsupported) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -808,9 +821,21 @@ private fun ConnectedPrinterCard(
                 style = MaterialTheme.typography.bodySmall,
             )
 
-            if (printer.detected.isNewerNcceModel) {
+            if (isNcceUnsupported) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "ยังไม่รองรับใน v0.2.1: เครื่องพิมพ์ที่ใช้เฉพาะโปรโตคอล NCCe (เช่น G2020/G3020/TS3400) ถูกบล็อกการสั่งพิมพ์และคำสั่งบำรุงรักษาผ่าน USB ชั่วคราว เพื่อป้องกันการส่งไบต์ที่ไม่เข้ากัน จนกว่าจะทดสอบ PWG-over-IVEC บนเครื่องจริงใน Phase 3",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            } else if (printer.detected.isNewerNcceModel) {
                 Text(
-                    "หมายเหตุ: เครื่องรุ่นนี้ประกาศคำสั่ง NCCe (Canon รุ่นใหม่ เช่น G2020/G3010) ซึ่งอาจต้องใช้โปรโตคอล PWG-over-IVEC หากพิมพ์ไม่ออก",
+                    "หมายเหตุ: เครื่องรุ่นนี้ประกาศคำสั่ง NCCe ร่วมกับ BJRaster3 หากพิมพ์ไม่ออกอาจต้องรอ PWG-over-IVEC ใน Phase 3",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

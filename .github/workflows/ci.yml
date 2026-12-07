@@ -23,21 +23,31 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run JVM tests, Android unit tests, Lint, and Debug APKs
-        run: ./gradlew :core:canon-bjl:test :app:testOfflineDebugUnitTest :app:testGithubDebugUnitTest :app:lintOfflineDebug :app:assembleOfflineDebug :app:assembleGithubDebug --stacktrace
+      - name: Run JVM tests, Android unit tests, Lint, Debug and Release APKs
+        run: ./gradlew :core:canon-bjl:test :app:testOfflineDebugUnitTest :app:testGithubDebugUnitTest :app:lintOfflineDebug :app:assembleOfflineDebug :app:assembleGithubDebug :app:assembleOfflineRelease :app:assembleGithubRelease --stacktrace
 
-      - name: Verify offline APK has zero INTERNET / installer permissions
+      - name: Verify offline debug & release APKs have zero INTERNET / installer permissions
         run: |
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
-          echo "=== offline APK permissions ==="
-          OFFLINE_PERMS=$("$AAPT2" dump permissions app/build/outputs/apk/offline/debug/app-offline-debug.apk)
-          echo "$OFFLINE_PERMS"
-          if echo "$OFFLINE_PERMS" | grep -qE "android.permission.INTERNET|REQUEST_INSTALL_PACKAGES"; then
-            echo "ERROR: Unexpected network or install permission in offline APK!"
-            exit 1
-          fi
-          echo "=== github APK permissions ==="
+          for APK in \
+            app/build/outputs/apk/offline/debug/app-offline-debug.apk \
+            app/build/outputs/apk/offline/release/app-offline-release-unsigned.apk; do
+            if [ ! -f "$APK" ]; then
+              echo "ERROR: Missing expected offline APK: $APK"
+              exit 1
+            fi
+            echo "=== $APK permissions ==="
+            OFFLINE_PERMS=$("$AAPT2" dump permissions "$APK")
+            echo "$OFFLINE_PERMS"
+            if echo "$OFFLINE_PERMS" | grep -qE "android.permission.INTERNET|REQUEST_INSTALL_PACKAGES"; then
+              echo "ERROR: Unexpected network or install permission in $APK!"
+              exit 1
+            fi
+          done
+          echo "=== github debug APK permissions ==="
           "$AAPT2" dump permissions app/build/outputs/apk/github/debug/app-github-debug.apk
+          echo "=== github release APK permissions ==="
+          "$AAPT2" dump permissions app/build/outputs/apk/github/release/app-github-release-unsigned.apk
 
       - name: Upload GitHub self-updating APK
         uses: actions/upload-artifact@v4

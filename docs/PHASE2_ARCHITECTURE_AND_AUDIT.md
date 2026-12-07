@@ -1,108 +1,120 @@
-# PrintMe (`print-me`) — Phase 2 Architecture & Audit (`v0.2.0`)
+# PrintMe (`print-me`) — Phase 2 Architecture & Audit (`v0.2.1`)
 
-เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และจุด trade-off สำหรับ **PrintMe Phase 2 (`v0.2.0`)** ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่ วางแผน Phase 3 และวิจารณ์ข้อจำกัดทางฮาร์ดแวร์/OS ได้อย่างตรงจุด
+เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และการปรับปรุงด้านความปลอดภัย/ความเสถียร (**Audit Hardening — `v0.2.1`**) โดยยึดตามพฤติกรรมที่มีจริงในโค้ดเท่านั้น ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่และวางแผน Phase 3 ได้อย่างตรงจุด
 
 ---
 
-## 1. End-to-End GitHub Releases Self-Update (`v0.2.0+`)
+## 1. End-to-End GitHub Releases Self-Update (`v0.2.1`)
 
-แยก build flavor ชัดเจนตั้งแต่ compile time เพื่อให้สาย Privacy/F-Droid มั่นใจได้ 100%:
+แยก build flavor ชัดเจนตั้งแต่ compile time (`versionCode = 3`, `versionName = "0.2.1"`):
 
 - **`github` flavor (`io.printme.app.github`)**:
   - `SELF_UPDATE_ENABLED = true`, `DEFAULT_GITHUB_REPO = "thanadet2536-code/print-me"`
   - มีสิทธิ์ `INTERNET` และ `REQUEST_INSTALL_PACKAGES` เฉพาะใน `app/src/github/AndroidManifest.xml`
-  - **Release Lookup & Fallback (`AppUpdater.kt`):** เช็ก `https://api.github.com/repos/<owner>/<repo>/releases/latest` ก่อน หากได้ `HTTP 404` (เช่น มีเฉพาะ pre-release หรือเพิ่งปล่อย tag) จะ fallback ไปยัง `/releases?per_page=5` และคัด release แรกที่มีไฟล์ `.apk`
-  - **Flavor Asset Selection:** เลือก `.apk` ที่ชื่อมี `github` และไม่ใช่ `unsigned` ก่อน หากไม่มีจึง fallback ไปยัง APK อื่น พร้อมบันทึก `apkSizeBytes` และ `publishedAt`
-  - **SHA-256 Verification:** ตรวจสอบ hash จากไฟล์ `<apkName>.sha256` ก่อน และหากไม่มีจะไปจับคู่บรรทัดชื่อไฟล์ใน `SHA256SUMS.txt` แทน — ห้ามติดตั้งถ้าลิงก์ไม่ใช่ `https://` หรือ checksum ไม่ตรง
-  - **`VersionComparator` Flavor Suffix Stripping:** ลบ suffix `-github`, `-offline`, `-debug` ออกวนซ้ำก่อนเช็กเครื่องหมาย `-` ของ SemVer pre-release เพื่อให้ `0.2.0-github` และ `0.2.0-github-debug` เทียบเท่ากับ `v0.2.0` (`isNewer("v0.2.0", "0.2.0-github") == false`) ในขณะที่ `0.2.0-beta1` ยังถูกมองเป็น pre-release ตามปกติ
-  - **12-Hour Startup Update Badge:** เมื่อเปิดแอป `PrintMeViewModel` จะเช็กอัปเดตอัตโนมัติ (ถ้า `autoCheckUpdates == true` และเกิน 12 ชั่วโมงจากครั้งล่าสุด) แล้วแสดงแบนเนอร์แจ้งเตือนบน `HomeScreen` โดยไม่ขัดจังหวะการทำงาน
-  - **Signing Keystore Continuity:** การกดอัปเดตทับบน Android จะสำเร็จเมื่อ APK เก่าและใหม่เซ็นด้วย Release Keystore เดียวกัน (ตั้งค่า `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` ใน GitHub Actions Secrets ของ `.github/workflows/release.yml`)
+  - **Runtime & Build-Time Gate (`PrintMeViewModel.kt`):** ทั้ง `maybeRunSilentUpdateCheck()` และ `checkForUpdate()` / `downloadAndInstallUpdate()` ตรวจ `BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported` ก่อนเสมอ
+  - **Release Lookup & Fallback (`AppUpdater.kt`):** เช็ก `https://api.github.com/repos/<owner>/<repo>/releases/latest` ก่อน หากได้ `HTTP 404` จะ fallback ไปยัง `/releases?per_page=5` และคัด release แรกที่ไม่ได้เป็น draft และมีไฟล์ `.apk`
+  - **Strict `github`-Only Asset Selection:** คัดกรองชื่อ asset ด้วย `GITHUB_APK_ASSET_REGEX` (`^print-me-v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?-github\.apk$`) พร้อมปฏิเสธชื่อที่มี `-debug`, `-unsigned`, หรือ `-offline` — **ต้องพบ asset ที่ตรงเงื่อนไขเพียง 1 ไฟล์เท่านั้น** (หากพบ 0 หรือ >1 ไฟล์จะคืน `UpdateCheckResult.Error` ทันที ไม่ fallback ไปเลือก APK อื่นโดยพลการ) พร้อมบันทึก `apkSizeBytes` และ `publishedAt`
+  - **Mandatory SHA-256 Verification:** ทั้ง `checkLatestRelease()` และ `downloadAndInstall()` **บังคับต้องมีไฟล์ `<apkName>.sha256` หรือ `SHA256SUMS.txt` บน HTTPS** หากไม่มี URL หรือดึง checksum ไม่ได้ หรือ SHA-256 ของไฟล์ที่ดาวน์โหลดไม่ตรง จะลบไฟล์ทิ้งและยกเลิกการติดตั้งทันที
+  - **Pre-Install `PackageInfo` Verification (`verifyApkArchiveBeforeInstall`):** ก่อนเรียก `Intent.ACTION_VIEW` ให้ตรวจสอบ APK ที่ดาวน์โหลดมาผ่าน `PackageManager.getPackageArchiveInfo`:
+    1. `packageName` ต้องตรงกับ `context.packageName`
+    2. `archiveVersionCode > installedVersionCode` (ป้องกัน downgrade attack)
+    3. ชุด SHA-256 digest ของ **signing certificate** (`GET_SIGNING_CERTIFICATES` บน API 28+, `GET_SIGNATURES` บน API 26–27) ต้องตรงกับแอปที่ติดตั้งอยู่ — หากไม่ตรงจะลบไฟล์ APK ทิ้งและคืน `UpdateInstallResult.Error`
+  - **`VersionComparator` Flavor Suffix Stripping:** ลบ suffix `-github`, `-offline`, `-debug` ออกวนซ้ำ (case-insensitive) ก่อนตรวจเครื่องหมาย `-` ของ SemVer pre-release
+  - **Fail-Closed CI & Release Gates (`.github/workflows/ci.yml` & `.github/workflows/release.yml`):**
+    - `ci.yml` รัน unit tests, lint, และบิลด์ทั้ง **debug และ release** (`:app:assembleOfflineRelease :app:assembleGithubRelease`) พร้อมตรวจ `aapt2 dump permissions` บนทั้ง `app-offline-debug.apk` และ `app-offline-release-unsigned.apk`
+    - `release.yml` ตรวจให้ `RELEASE_TAG == "v<versionName>"` ใน `app/build.gradle.kts` เสมอ, **fail-closed** หากไม่มี Release Keystore secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) เว้นแต่สั่งผ่าน `workflow_dispatch` โดยตั้ง `allow_debug_test_build = true` (ซึ่งจะตั้ง `prerelease: true`), และตรวจ `aapt2` offline permissions ก่อนเผยแพร่ Release
 - **`offline` flavor (`io.printme.app`)**:
-  - `SELF_UPDATE_ENABLED = false` และตรวจสอบใน CI ด้วย `aapt2 dump permissions` ว่าไม่มีทั้ง `android.permission.INTERNET` และ `REQUEST_INSTALL_PACKAGES`
+  - `SELF_UPDATE_ENABLED = false`, `AppUpdater.isSupported = false`, และตรวจสอบใน CI ทั้ง debug + release unsigned APK ว่าไม่มีทั้ง `android.permission.INTERNET` และ `REQUEST_INSTALL_PACKAGES`
 
 ---
 
-## 2. Dual-Generation Canon USB Maintenance Engine (`CanonMaintenance`)
+## 2. Dual-Generation Canon USB Maintenance Engine & NCCe Safety Gate (`v0.2.1`)
 
-เครื่องพิมพ์ Canon PIXMA / MegaTank ต่างยุคใช้คำสั่งบำรุงรักษาคนละโปรโตคอล PrintMe Phase 2 จึงรองรับทั้ง 2 ยุคแบบอัตโนมัติพร้อมปุ่มสลับ manual override (`MaintenanceProtocol.AUTO | IVEC_XML | BJL_CLASSIC`):
+### การแยกแยะรุ่น `IVEC_XML`, `BJL_CLASSIC` และ `NCCe`
+- **`IVEC_MODEL_REGEX` (แก้ไขแล้วใน `v0.2.1`):** ใช้ `G[1234][01245]10|E31\d\d|TS31\d\d` เพื่อจับเฉพาะรุ่น IVEC/BJRaster3 (`G2010`, `G1010`, `G3010`, `G4010`, `E3100`, `TS3100`) โดย **ไม่เผลอจับ** รุ่น 3rd-gen `NCCe` (`G2020`, `G3020`, `TS3400`) มาเป็น `IVEC_XML`
+- **`NCCE_MODEL_REGEX` & `CanonMaintenance.isUnsupportedNcceModel(detected)`:** คืน `true` เมื่อ `(detected.isNewerNcceModel && !detected.supportsBjraster3)` หรือ `modelName` ตรงกับ `G[1234]0[267]0|TS3[34]\d\d|TR4[56]\d\d`
+- **Explicit Blocking Across All Layers:** เมื่อ `isUnsupportedNcceModel(detected) == true` แอปจะ **บล็อก** การสั่งพิมพ์และการบำรุงรักษาผ่าน USB ทั้งใน `HomeScreen`, `PreviewScreen`, `MaintenanceScreen`, `PrintMeViewModel`, `PrintJobForegroundService` และ `PrintMeService` เพื่อไม่ให้ส่งไบต์ BJRaster3 หรือ IVEC รุ่นเก่าไปยังเครื่องที่รอ PWG-over-IVEC
 
 | โปรโตคอล | รุ่นเป้าหมาย (ตัวอย่าง) | โครงสร้าง Wire Format (Byte-Exact) |
 |---|---|---|
 | **`IVEC_XML`** (`cmdtocanonij3`) | Canon ปี 2018+: `G2010`, `G1010`, `G3010`, `G4010`, `E3100`, `TS3100` (`PID 0x183A, 0x1839, 0x183B`) | `StartJob(servicetype="maintenance")` + **NUL padding (`0x00` ยาวเท่า `StartJob` เป๊ะ)** + `<ivec:operation>Cleaning\|TestPrint</ivec:operation>` + `EndJob(servicetype="maintenance")` |
 | **`BJL_CLASSIC`** (`cmdtocanonij2`) | Canon รุ่นคลาสสิก: `MP287`, `G2000`, `G1000`, `G3000`, `iP2700`, `MP230`, `MG2400/MG2500`, `MG2900/MG3000/E470` | `START_JOB_V1` + `MODE_SHIFT_V1` + `1B 5B 4B 02 00 00 1F` + `"BJLSTART\n<cmd>\nBJLEND\n"` + `END_JOB_V1` |
 
-### ตารางคำสั่งที่รองรับ (`MaintenanceAction` & `InkGroup`)
-- `NOZZLE_CHECK`: `IVEC_XML` (`TestPrint` `type=nozzle_check`) / `BJL_CLASSIC` (`@TestPrint=NozzleCheck`)
-- `CLEAN_REGULAR`: `IVEC_XML` (`Cleaning` `type=regular`, `inkgroup=all|black|color`) / `BJL_CLASSIC` (`@Cleaning=1ALL|1BLACK|1COLOR`)
-- `CLEAN_DEEP`: `IVEC_XML` (`Cleaning` `type=deep`, `inkgroup=all|black|color`) / `BJL_CLASSIC` (`@Cleaning=2ALL|2BLACK|2COLOR`)
-- `ROLLER_CLEAN`: `BJL_CLASSIC` (`@RollerCleaning=1` — ล้างลูกยางดึงกระดาษ)
-- `BOTTOM_PLATE_CLEAN`: `BJL_CLASSIC` (`@BottomPlateCleaning=1` — เช็ดคราบหมึกแผ่นรองด้านล่าง)
-- `QUIET_MODE_ON` / `QUIET_MODE_OFF`: `BJL_CLASSIC` (`ControlMode=Common\nSetSilent=ON|OFF`)
-- `STATUS_REFRESH`: ส่ง `IvecCommands.GET_STATUS` และอ่านผลกลับจาก USB Bulk-IN endpoint
+### ตารางคำสั่งที่รองรับและการบล็อกคำสั่งไม่รองรับ (`isActionSupported`)
+- **`STATUS_REFRESH`:** ส่ง `IvecCommands.GET_STATUS` และอ่านผลกลับจาก USB Bulk-IN endpoint (รองรับทั้งสองโปรโตคอล)
+- **`NOZZLE_CHECK`, `CLEAN_REGULAR`, `CLEAN_DEEP`:** รองรับทั้ง `IVEC_XML` (`TestPrint` / `Cleaning` `inkgroup=all|black|color`) และ `BJL_CLASSIC` (`@TestPrint=NozzleCheck` / `@Cleaning=1|2{ALL|BLACK|COLOR}`)
+- **`ROLLER_CLEAN`, `BOTTOM_PLATE_CLEAN`, `QUIET_MODE_ON`, `QUIET_MODE_OFF`:**
+  - รองรับบน **`BJL_CLASSIC`** (`@RollerCleaning=1`, `@BottomPlateCleaning=1`, `ControlMode=Common\nSetSilent=ON|OFF`)
+  - **ถูกบล็อกอย่างชัดเจนบน `IVEC_XML`:** `CanonMaintenance.isActionSupported(...)` คืน `false`, `CanonMaintenance.buildPayload(...)` โยน `IllegalArgumentException` (ห้าม fallback ไปส่งไบต์ `BJL_CLASSIC` โดยพลการ!), `PrintMeViewModel` / `PrintJobForegroundService` ปฏิเสธคำสั่ง, และ `MaintenanceScreen` ปิดปุ่ม USB พร้อมแสดงข้อความจาก `unsupportedActionReasonThai(...)` แนะนำให้กดปุ่มหน้าเครื่องแทน (**เลข 6** สำหรับ Roller Clean, **เลข 7** สำหรับ Bottom Plate Clean, และเมนูเครื่อง/Web UI สำหรับ Quiet Mode ถาวร ขณะที่ยังส่ง `SetSilent` ต่อชิ้นงานตอนพิมพ์ BJRaster3 ได้)
 
-### ระบบความปลอดภัยหัวพิมพ์ & คู่มือหน้าเครื่อง
-1. **10-Minute Deep-Clean Rest Cooldown (`DEEP_CLEAN_REST_MS = 600_000L`):** บันทึกเวลา `last_deep_clean_ms` และนับจำนวน Deep Clean ในรอบ 24 ชั่วโมง (`getDeepCleanCountLast24h`) หาก ≥ 2 ครั้งจะเตือนเรื่องหมึกทิ้งเต็ม (Waste Ink Absorber `5B00`) และแสดงตัวนับถอยหลัง 10 นาทีให้หัวพิมพ์พักลดความร้อน
-2. **Physical Button Cheat Sheets (`HardwareMaintenanceGuide`):** คู่มือในตัวแอปสำหรับกรณี USB ไม่ตอบสนองคำสั่งบำรุงรักษา:
-   - **MP287:** ปุ่มเครื่องมือ (คีม/ไขควง) เลือก `A` (Nozzle Check), `H` (Cleaning), `Y` (Deep Cleaning), `U` (Roller Cleaning)
-   - **G2000 / G1000 / G3000 (ไม่มีจอ):** กดปุ่ม **Stop/Cancel** ค้างแล้วนับ **ไฟส้ม Alarm กระพริบ 1–8 ครั้ง** (1=Nozzle Check, 2=Cleaning, 3=Deep Cleaning, 5=Ink Flush 10 นาที, 7=Bottom Plate, 8=Roller Cleaning; กดค้าง 5 วินาที = รีเซ็ตตัวนับหมึก)
-   - **G2010 / G1010 / G3010 (มีจอ LCD 1 หลัก):** กดปุ่มรูปคีม 🔧 ดูเลข **1–11** (1=Nozzle, 2=Clean, 3=Deep Clean, 6=Roller, 7=Bottom Plate, 8=Ink Counter Reset, 10=Ink Flush)
-3. **Expanded IVEC Telemetry (`IvecStatusParser`):** ถอดรหัส `CIR:` (เช่น `CIR:BK=100,CL=040;` / `UK`) และ `CTK:` (`SETZ`, `LOW`, `OUT`, `IO`, `IUK`) รวมถึง support code `1000` (กระดาษหมด), `1200` (ฝาเปิด), `1300` (กระดาษติด), `1401/1403/1485` (ตลับหัวพิมพ์ผิดพลาด), `1686/1687/1688` (หมึกหมด/ไม่รู้ระดับ), `1700/1701` (ซับหมึกใกล้เต็ม), `5100` (แคร่หัวพิมพ์ติด), `5B00/5B01` (ซับหมึกเต็ม), `B200` (หัวพิมพ์/ไฟผิดปกติ) พร้อม `recoveryHint` ภาษาไทย
-
----
-
-## 3. Screen-Off & Background Printing Architecture
-
-แก้ปัญหาหลักของ Android เวลาผู้ใช้กดสั่งพิมพ์แล้วล็อกหน้าจอ หรือสลับแอปไปทำงานอื่น:
-
-1. **`PARTIAL_WAKE_LOCK` (`PrintMe::UsbJobWakeLock`):**
-   - เพิ่ม `<uses-permission android:name="android.permission.WAKE_LOCK" />` ใน `app/src/main/AndroidManifest.xml`
-   - ทั้ง `PrintJobForegroundService` และ `PrintMeService` (System PrintService) ถือ `PARTIAL_WAKE_LOCK` แบบมี timeout สูงสุด `45 * 60 * 1000L` (45 นาที) ตลอดการส่งสตรีม BJRaster3/Maintenance และปล่อย lock ใน `finally` เสมอ แม้ CPU ปิดหน้าจอ USB bulk transfer ก็ไม่สะดุดกลางหน้า
-2. **`UsbSessionLock` + Non-Invasive `probePrinterInfo`:**
-   - ปัญหาเดิม: เมื่อผู้ใช้ปลดล็อกจอหรือเปิดแอปกลับมา `MainActivity.onResume()` -> `UsbPrinterMonitor.refreshSync()` จะเรียก `claimInterface(iface, force = true)` เพื่ออ่าน IEEE-1284 Device ID ซึ่งจะไปเตะงานพิมพ์ที่กำลังส่งผ่าน USB อยู่หลุดทันที
-   - ทางแก้: เพิ่ม `UsbSessionLock` (`ReentrantLock` + `@Volatile var isBusy`) และ cache `DetectedPrinterInfo` ตาม key `"${deviceName}_${vendorId}_${productId}"` หากมี cache ที่สมบูรณ์แล้วหรือ `UsbSessionLock.isBusy == true` ตัว `probePrinterInfo` จะคืนค่าจาก cache/USB descriptor ทันทีโดยไม่เปิดหรือ claim interface ซ้ำ รวมถึงให้ `PrintMeService` และ `PrintJobForegroundService` ใช้ `UsbSessionLock.lock` ร่วมกัน
-3. **`SpoolManager` (`cacheDir/spool/`):**
-   - เมื่อแชร์ไฟล์ `content://` มาจาก LINE / Gallery / Files สิทธิ์อ่าน URI ชั่วคราวอาจหมดอายุเมื่อผู้ใช้ออกจากแอปต้นทางหรือหน้าจอดับ
-   - `SpoolManager.spoolSourceIfNeeded()` คัดลอก `PdfUri`, `ImageUri` และ `IdCardSheet` (หน้า-หลัง) ลง `cacheDir/spool/` (`Uri.fromFile(...)`) ทันทีตั้งแต่ตอน enqueue บน caller thread และลบไฟล์ชั่วคราวหลังจบงาน รวมถึง `pruneStaleSpoolFiles()` ล้างไฟล์ค้างเกิน 6 ชั่วโมง
-4. **FIFO Multi-Job Queue + Dual Notification Channels:**
-   - แทนที่พฤติกรรมเดิม (`activeJob?.cancel()`) ด้วย `ConcurrentLinkedQueue` + single sequential consumer coroutine รองรับการกดเพิ่มหลายงาน/หลายคำสั่งบำรุงรักษาเข้าคิวโดยไม่ฆ่างานที่กำลังพิมพ์อยู่
-   - เพิ่ม channel `"printme_alerts"` (`IMPORTANCE_DEFAULT`) แจ้งเตือนเมื่อพิมพ์เสร็จหรือเกิดข้อผิดพลาด (เช่น กระดาษหมด `1000` / ฝาเปิด `1200`) ขณะหน้าจอดับ
-5. **Battery Optimization Guidance:**
-   - ตรวจสอบ `PowerManager.isIgnoringBatteryOptimizations(packageName)` และแสดงการ์ดสถานะพร้อมทางลัดไปหน้า `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` สำหรับมือถือ OEM (Xiaomi/MIUI, ColorOS/OPPO, Vivo, Samsung)
+### ระบบความปลอดภัยหัวพิมพ์, การยืนยันผล & คู่มือหน้าเครื่อง
+1. **Hard 10-Minute Deep-Clean Cooldown (`DEEP_CLEAN_REST_MS = 600_000L`):**
+   - นับเวลาและบันทึก **ทันทีที่เขียน payload ลง USB** (`prefs.markDeepCleanDispatched(devKey)` ใน callback `onPayloadSent` เพื่อกันกรณียกเลิกกลางคันหลังเครื่องเริ่มพ่นหมึกแล้ว) แยกเก็บตาม `deviceKey`
+   - **บังคับล็อกทั้ง 2 ชั้น:** `PrintJobForegroundService.executeMaintenanceJob` ตรวจ `prefs.getRemainingDeepCleanCooldownMs(devKey) > 0L` และปฏิเสธก่อนส่งไบต์ลง USB และ `MaintenanceScreen` **hard-disable** ทั้งปุ่ม Deep Clean (แสดงนับถอยหลัง `พักหัวพิมพ์อีก MM:SS นาที`) และปุ่มยืนยันใน `DeepCleanConfirmDialog`
+2. **Maintenance Verification Tag (`MaintenanceExecutionResult.verifiedByPrinter` -> `MaintenanceRecord.verified`):**
+   - `CanonUsbTransport.executeMaintenancePayload` ตรวจว่าได้รับ status response ใหม่หรือการเปลี่ยนสถานะ busy→idle จริงจากเครื่องพิมพ์หรือไม่ (`verifiedByPrinter`) แล้วบันทึกเป็น `MaintenanceRecord.verified` เพื่อแสดงในประวัติ (`"ยืนยันจากเครื่อง"` vs `"ส่งคำสั่งแล้ว (รุ่นนี้ไม่ยืนยันกลับ)"`)
+3. **Physical Button Cheat Sheets (`HardwareMaintenanceGuide`):**
+   - **MP287 / MP280:** ปุ่มเครื่องมือเลือก `A` (Nozzle Check), `H` (Cleaning), `Y` (Deep Cleaning), `U` (Roller Cleaning), `L` (Bottom Plate Cleaning), Stop 5 วิ (Reset E13/E16)
+   - **G2000 / G1000 / G3000 / G4000 (ไม่มีจอ):** กด **Stop/Cancel** นับ **ไฟ Alarm สีส้มกระพริบ 1–8 ครั้ง** + กดค้าง 5 วินาทีรีเซ็ตตัวนับ
+   - **G2010 / G1010 / G3010 / G4010 / E3100 (จอ LCD 1 หลัก):** ครอบคลุมครบ **เลข 1–11** (1=Nozzle, 2=Clean, 3=Deep Clean, 4/5=Alignment, 6=Roller, 7=Bottom Plate, 8=Ink Counter Reset, **9=Wi-Fi Direct / โหมดเสริม**, 10=Ink Flush, **11=พิมพ์ Network Config / IP / MAC / Serial**)
+4. **Expanded IVEC Telemetry (`IvecStatusParser`):** ถอดรหัส `CIR:` / `CTK:` และ support code `1000`, `1200`, `1300`, `1401`, `1403`, `1485`, `1686`, `1687`, `1688`, `1700`, `1701`, `5100`, `5B00`, `5B01`, `B200` พร้อม `recoveryHint` ภาษาไทย
 
 ---
 
-## 4. ฟีเจอร์เสริม Phase 2 (`และอื่นๆ`)
+## 3. Screen-Off & Background Printing Architecture (`v0.2.1` Verified in Code)
 
-- **ID Card Copy Composer (`สำเนาบัตรประชาชน หน้า-หลัง ลง A4 แผ่นเดียว`):** รองรับเลือกภาพด้านหน้า + ด้านหลัง (หรือแชร์รูป 2 รูปพร้อมกันผ่าน `ACTION_SEND_MULTIPLE`) จัดวางครึ่งบน/ครึ่งล่างตามขนาดบัตรมาตรฐาน `85.6 × 54 มม.` (เลือก `100% ขนาดจริง` หรือ `120% ขยายอ่านง่าย`) พร้อมมุมตัด (crop marks) และโหมด **ถ่ายเอกสารขาวดำคมชัด (`ColorMatrix` contrast boost)**
-- **2-Up Page Layout (`LayoutMode.TWO_UP`):** พิมพ์ PDF 2 หน้าต่อกระดาษ A4/Letter 1 แผ่นเพื่อประหยัดกระดาษ
-- **Quiet Mode (`SetSilent=ON/OFF`):** สั่งปิดเสียงกลไก/ลดความเร็วป้อนกระดาษทั้งระดับงานพิมพ์ (`PrintOptions.quietMode`) และระดับคำสั่งบำรุงรักษาถาวร
-- **Persistent Print & Maintenance History:** บันทึกประวัติงานพิมพ์และการล้างหัวพิมพ์ล่าสุด 25 รายการใน `PrintMePreferences` (JSON)
+1. **`PARTIAL_WAKE_LOCK` ต่ออายุรายชิ้นงาน/รายหน้า (`PrintMe::UsbJobWakeLock` / `PrintMe::SystemPrintServiceWakeLock`):**
+   - ประกาศ `WAKE_LOCK` และ `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (`tools:ignore="BatteryLife"`) ใน `app/src/main/AndroidManifest.xml`
+   - ทั้ง `PrintJobForegroundService` และ `PrintMeService` ต่ออายุ `wakeLock.acquire(30 * 60 * 1000L)` ก่อนเริ่มงานและระหว่างความคืบหน้ารายหน้า, อัปเดต `wakeLockHeld = wakeLock.isHeld`, และปล่อย lock ใน `finally` เสมอ
+2. **`SpoolManager` (`noBackupFilesDir/spool/`) แบบ Atomic & Strict:**
+   - ย้ายพื้นที่เก็บ spool จาก `cacheDir/spool` ไปยัง `context.noBackupFilesDir/spool` เพื่อไม่ให้ Android auto-cache cleanup ล้างไฟล์คิวขณะหน้าจอดับ (และ `pruneOrphanedSpoolFiles` ลบทั้งไฟล์กำพร้าและโฟลเดอร์เก่า `cacheDir/spool` ตอนเปิดแอป)
+   - `PrintMeViewModel.startPrint()` ล็อกปุ่มผ่าน `_isEnqueueing` (`"กำลังเตรียมไฟล์เข้าคิว..."`) แล้วเรียก `SpoolManager.spoolSourceStrict(appContext, src)` บน `Dispatchers.IO` ซึ่งตรวจ `usableSpace >= 16 MB`, ตรวจสอบว่าคัดลอกได้ > 0 ไบต์, ลบไฟล์ค้างทันทีหากล้มเหลว, และ **โยน `SpoolException`** (ไม่คืน `content://` URI กลับไปให้เกิด error ตอนจอดับ) ก่อนส่งต่อให้ `PrintJobForegroundService.enqueueSpooledPrint(...)`
+3. **`QueuePersistence` (`noBackupFilesDir/print_queue.json`) & Lifecycle Hardening:**
+   - บันทึกคิวงานที่รอพิมพ์ลง `print_queue.json` แบบ atomic write (เขียน temp file แล้ว rename ภายใต้ lock), โหลดกลับเมื่อ `PrintJobForegroundService.onCreate()`
+   - ใช้ `START_REDELIVER_INTENT` สำหรับ intent เพิ่มงานเข้าคิว และ `START_NOT_STICKY` สำหรับ cancel/clear, ปิด service ด้วย `stopSelfResult(lastStartId)` ภายใน `synchronized(queueLock)`
+   - ใช้ per-job cancel flags (`ConcurrentHashMap<String, AtomicBoolean>`) แทน flag เดียว, ใส่ `EXTRA_JOB_ID` ลงในปุ่มยกเลิกบน Notification, และตั้งค่า cancel flag ทุกงานเมื่อ `onDestroy()`
+4. **Targeted Device Matching & Non-Blocking USB Monitor (`PrinterTargetIdentity` + `UsbPrinterMonitor`):**
+   - จับคู่ `UsbDevice` **ภายใน `UsbSessionLock.withSession`** ด้วย `CanonUsbTransport.resolveTargetDevice(context, target)` เทียบ `vendorId`, `productId`, `serial` (หรือ `lastDeviceName` / เครื่องเดียวใน bus เมื่อไม่มี serial) — **ไม่ fallback ไปพิมพ์ข้ามรุ่น**
+   - `UsbPrinterMonitor` ใช้ single-threaded IO dispatcher (`Dispatchers.IO.limitedParallelism(1)`) + `AtomicLong refreshSeq` และ `requestRefresh()` แบบ non-blocking (ใน `PrintMeViewModel.setProfileOverride`, `start()`, และ `BroadcastReceiver`)
+5. **Pre/Post-Job Sync & Transfer Stall Deadline (`CanonUsbTransport`):**
+   - เปลี่ยนจาก `ensureListening()` ที่เคยเรียก `softReset()` โดยไม่จำเป็น มาเป็น `prepareForPrintJob(...)` และ `awaitPrinterIdleAfterJob(...)`
+   - `transferBuffer(...)` ติดตาม `lastProgressMs`, ตรวจการถอดสาย USB ทุกรอบ, หยุดทันทีเมื่อเครื่องพิมพ์ส่งสถานะ fatal error (`PaperJam`, `5B00`, `B200`, `1401` ฯลฯ), และบังคับ stall deadline **90 วินาที** (หรือ **5 นาที** หากติด `PaperOut`/`CoverOpen`) ก่อนเรียก `softReset()` และโยน `IOException` แทนการค้างถาวร
+6. **Battery Optimization Guidance:**
+   - ตรวจสอบ `PowerManager.isIgnoringBatteryOptimizations(packageName)` และแสดงปุ่มทางลัด `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` บน `HomeScreen`
 
 ---
 
-## 5. Audit & Critique Prompts สำหรับ "เอไอสายรีด" (Ruthless Reviewer AI)
+## 4. ฟีเจอร์เสริม Phase 2
 
-ข้อจำกัดที่จงใจออกแบบไว้เป็น trade-off และจุดที่ควรให้ AI สายรีดช่วยตรวจสอบ/วางแผนต่อใน Phase 3:
+- **ID Card Copy Composer (`สำเนาบัตรประชาชน หน้า-หลัง ลง A4 แผ่นเดียว`):** รองรับ `ACTION_SEND_MULTIPLE`, ขนาดบัตรมาตรฐาน `85.6 × 54 มม.` (`100%` / `120%`), corner crop marks, และโหมดขาวดำคมชัด (`ColorMatrix`)
+- **2-Up Page Layout (`LayoutMode.TWO_UP`):** พิมพ์ PDF 2 หน้าต่อกระดาษ A4/Letter 1 แผ่น
+- **Quiet Mode (`SetSilent=ON/OFF`):** สั่งลดเสียงรายชิ้นงานใน Preview (BJRaster3) และสั่งเปิด/ปิดถาวรบนรุ่น `BJL_CLASSIC`
+- **Persistent Print & Maintenance History:** บันทึกประวัติงานพิมพ์และการบำรุงรักษาล่าสุด 25 รายการ (พร้อมสถานะ `verified` สำหรับงานบำรุงรักษา)
 
-1. **Canon รุ่นใหม่ `NCCe` / PWG-over-IVEC (เช่น `G2020`, `G3020`, `TS3400`):**
-   - เครื่องกลุ่มนี้ไม่ใช้ BJRaster3 `ESC (` แต่คาดหวัง `PWG Raster` หรือ `URF` ห่อใน IVEC XML (`CNCL_GetSendDataPWGRasterCommand`) — ปัจจุบันแอปแจ้งเตือนบนการ์ดเครื่องพิมพ์เมื่อตรวจพบ `CMD:NCCe` แต่ยังไม่ได้สร้าง encoder PWG-over-IVEC
-2. **USB OTG VBUS Power Drop เมื่อมือถือปิดหน้าจอ:**
-   - มือถือบางรุ่น (เช่น MediaTek/Snapdragon ราคาประหยัด หรือสาย OTG ที่ไม่ได้ต่อไฟเลี้ยง) อาจลดไฟ OTG หรือตัดโหมด Host เมื่อแบตต่ำ แม้ถือ `PARTIAL_WAKE_LOCK` แล้ว
-   - ควรมีระบบทดสอบ OTG keep-alive ping หรือแนะนำ powered USB-C hub อย่างชัดเจนเมื่อเกิด `IOException` กลางงาน
-3. **Android 14/15 `connectedDevice` Foreground Service Limits & `UsbDevice` Re-enumeration:**
-   - เมื่อเครื่องพิมพ์หลับ (Auto Power Off) หรือ reset USB bus ระหว่างล้างหัวพิมพ์ 150 วินาที `device.deviceName` (`/dev/bus/usb/001/002`) อาจเปลี่ยนเป็น `/003` — ปัจจุบันมี fallback จับคู่ใหม่ไม่ได้ หากสายหลุดจะแจ้ง error และต้องกดเชื่อมต่อใหม่
-4. **MegaTank CISS Telemetry Accuracy (`CIR:` / `CTK:`):**
-   - เครื่องตระกูล G1000/G2000/G2010 **ไม่มีเซนเซอร์ลูกลอยวัดระดับน้ำหมึกจริง** ตัวเลขมาจาก Software Dot Counter จึงอาจแสดง `100%` หรือ `UK (Unknown)` จนกว่าผู้ใช้จะดูช่องใสหน้าเครื่องและรีเซ็ตด้วยปุ่ม Stop 5 วินาที
-5. **Phase 3 Candidate — Flatbed USB Scanning (SANE `pixma` protocol `0xdb20..0xd420`) & Wi-Fi IPP/AirPrint:**
-   - All-in-One อย่าง `MP287`, `G2010`, `G3000`, `MG2500` มี Scanner Class Interface (`ff/00/ff`) อยู่บนสาย USB เส้นเดียวกัน สามารถต่อยอดสแกน PDF หลายหน้า + ถ่ายเอกสารตรงเข้าแอปได้โดยไม่ต้องพึ่ง Wi-Fi
+---
 
-### คำถามพร้อมก๊อปปี้ไปถาม "เอไอสายรีด"
-> 1. จาก `docs/PHASE2_ARCHITECTURE_AND_AUDIT.md` ของโปรเจกต์ `print-me` (Android Kotlin + Jetpack Compose + USB OTG Canon BJRaster3/IVEC): จงจับผิด race condition ระหว่าง `PrintJobForegroundService`, `PrintMeService` (Android System PrintService), `UsbPrinterMonitor` และ `CanonUsbTransport` โดยเฉพาะกรณี `ACTION_USB_DEVICE_DETACHED`, เครื่องพิมพ์พักหน้าจอ/Auto-Sleep, และการเปลี่ยน USB bus address หลัง Deep Clean
-> 2. วิเคราะห์ความเสี่ยงของการใช้ `PARTIAL_WAKE_LOCK` + `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` บน Android 14/15/16 (Doze mode, OEM killer, FGS timeout, และ URI permission revocation) ว่ามีจุดไหนที่ `SpoolManager` และ `PrintJobForegroundService` ยังหลุดได้บ้าง
-> 3. ออกแบบ Phase 3 Roadmap สำหรับ (ก) PWG-over-IVEC สำหรับเครื่อง Canon `NCCe` (`G2020`/`G3020`), (ข) Flatbed USB Scanner (`pixma` protocol `0xdb20/0xd820/0xd920/0xd420`) เพื่อทำแอปสแกน-ถ่ายเอกสารครบวงจร และ (ค) โหมด Wi-Fi IPP/AirPrint + eSCL แบบไร้โฆษณา
+## 5. สิ่งที่ยังต้องทดสอบบนเครื่องพิมพ์และมือถือจริง
+
+1. **Golden USB Wire Captures (`usbmon` / Wireshark):** ตรวจสอบไบต์ของ BJRaster3, `IVEC_XML` (`cmdtocanonij3`), และ `BJL_CLASSIC` (`cmdtocanonij2`) เทียบกับไดรเวอร์ Canon จริงบน **MP287**, **G2000**, และ **G2010**
+2. **BJL `GET_STATUS` Response Behavior:** ยืนยันว่าเครื่องพิมพ์ตระกูล `BJL_CLASSIC` (`MP287`, `G2000`) ตอบกลับทาง Bulk-IN หรือไม่ (`verified = false` ในประวัติเมื่อเครื่องไม่ตอบกลับ) และทดสอบ `awaitPrinterIdleAfterJob` หลังจบหน้าสุดท้าย
+3. **USB OTG VBUS Power Drop:** ทดสอบการพิมพ์ปิดหน้าจอจำนวนหลายสิบหน้า และ Deep Clean 150 วินาทีบนมือถือ Android จริงร่วมกับสาย OTG แบบมี/ไม่มีไฟเลี้ยงแยก
+4. **OEM Background Killers & Android 14/15/16 FGS Limits:** ทดสอบจริงบน MIUI/HyperOS, ColorOS, FuntouchOS, OneUI เพื่อตรวจผลของ Doze / app standby เมื่อปิดหน้าจอนาน
+5. **Physical Button & Blink/LCD Verification:** ตรวจสอบเลขเมนูหน้าเครื่องจริง (`เลข 1–11` บน G2010, `ไฟกระพริบ 1–8` บน G2000, `A/H/Y/U/L` บน MP287)
+
+---
+
+## 6. Phase 3 Roadmap (เรียงตามลำดับความสำคัญ)
+
+1. **Priority 1 — Wi-Fi IPP Everywhere + AirPrint + eSCL:**
+   - ค้นหาเครื่องพิมพ์/สแกนเนอร์ผ่าน mDNS (`NsdManager`) และพิมพ์/สแกนผ่านเครือข่าย (IPP PDF/PWG Raster + eSCL) เพื่อให้พิมพ์กับ Canon รุ่นใหม่และเครื่อง Wi-Fi ได้โดยไม่ต้องใช้สาย USB OTG
+2. **Priority 2 — PWG-over-IVEC สำหรับเครื่อง Canon `NCCe` (`G2020` / `G3020` / `TS3400`):**
+   - เก็บ USB wire capture จริง (`CNCL_GetSendDataPWGRasterCommand`) ก่อนสร้าง encoder PWG-over-IVEC และปลดล็อกการบล็อก `isUnsupportedNcceModel` อย่างปลอดภัย
+3. **Priority 3 — Flatbed USB Scanning (`pixma` protocol `0xdb20..0xd420`):**
+   - รองรับการสแกนเอกสารและถ่ายเอกสารผ่าน Scanner Class Interface (`ff/00/ff`) บนสาย USB เส้นเดียวกันสำหรับเครื่อง All-in-One (`MP287`, `G2010`, `G3000`)
 
 ---
 
 ### Resume Checkpoint Note
 - Phase 1 commit `f9ae6db` pushed to `origin/main`.
-- Phase 2 (`v0.2.0`) built via 3-worker `/swarm` (`core-maint`, `bg-engine`, `ui-docs`), verified with `:core:canon-bjl:test`, `:app:testOfflineDebugUnitTest`, `:app:testGithubDebugUnitTest`, `:app:lintOfflineDebug`, `aapt2` offline zero-network check, and released as git tag `v0.2.0`.
+- Phase 2 (`v0.2.0`) verified and tagged.
+- Phase 2 Audit Hardening (`v0.2.1`) executed across 3 workers (`core-hardening`, `usb-queue-updater`, `ui-ci-docs`) hardening updater signature/`PackageInfo`/SHA-256 verification, `NCCe` blocking & `IVEC_XML` action gating, hard 10-min Deep Clean cooldown, atomic `noBackupFilesDir/spool` + `print_queue.json`, `resolveTargetDevice` + 90s/5m stall deadline, per-job cancel flags, and `ci.yml`/`release.yml` gates.

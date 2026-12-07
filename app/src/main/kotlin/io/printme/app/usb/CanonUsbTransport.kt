@@ -68,6 +68,18 @@ data class UsbInterfaceReport(
     val hasInBulk: Boolean,
 )
 
+data class PrinterTargetIdentity(
+    val vendorId: Int,
+    val productId: Int,
+    val serial: String,
+    val lastDeviceName: String,
+)
+
+data class MaintenanceExecutionResult(
+    val lastStatus: CanonPrinterStatus?,
+    val verifiedByPrinter: Boolean,
+)
+
 /**
  * Direct USB OTG transport for Canon printer-class interfaces (Class 7, Subclass 1).
  * Uses queued UsbRequest direct ByteBuffers instead of bulkTransfer() for page streams so
@@ -193,37 +205,105 @@ class CanonUsbTransport private constructor(
     }
 
     fun ensureListening() {
-        if (epIn == null) return
-        val before = lastStatusAtMs
-        requestStatus()
-        if (reading) {
-            repeat(10) {
-                if (lastStatusAtMs != before) return
-                Thread.sleep(80)
-            }
-        } else {
-            val buf = ByteArray(maxOf(epIn.maxPacketSize, 4096))
-            repeat(2) {
-                val n = conn.bulkTransfer(epIn, buf, buf.size, 400)
-                if (n > 0) {
-                    val parsed = feed.feed(buf, n)
-                    if (parsed.isNotEmpty()) {
-                        lastStatus = parsed.last()
-                        return
-                    }
-                }
-            }
-        }
-        softReset()
+        prepareForPrintJob(cancelled = { false })
     }
+
+    fun prepareForPrintJob(
+        cancelled: () -> Boolean,
+        onWaitingBusy: ((CanonPrinterStatus) -> Unit)? = null,
+    ) {
+        if (epIn == null) return
+        try {
+            requestStatus()
+        } catch (_: Exception) {
+        }
+        awaitSync("PreJob", 800L)
+
+        val deadline = System.currentTimeMillis() + 60_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+            }
+            val st = lastStatus
+            if (st == null || !st.isBusy || st.isError) {
+                return
+            }
+            onWaitingBusy?.invoke(st)
+            try {
+                Thread.sleep(1000L)
+            } catch (_: InterruptedException) {
+                if (cancelled()) throw JobCancelledException()
+                return
+            }
+            if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+            }
+            try {
+                requestStatus()
+            } catch (_: Exception) {
+            }
+            awaitSync("PreJobPoll", 400L)
+        }
+    }
+
+    fun awaitPrinterIdleAfterJob(
+        maxWaitMs: Long = 45_000L,
+        cancelled: () -> Boolean,
+        onWaiting: ((CanonPrinterStatus) -> Unit)? = null,
+    ) {
+        if (epIn == null) return
+        try {
+            requestStatus()
+        } catch (_: Exception) {
+        }
+        awaitSync("PostJob", 1000L)
+        if (lastStatus == null) return
+
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            val st = lastStatus
+            if (st == null || !st.isBusy || st.isError) {
+                return
+            }
+            if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+            }
+            onWaiting?.invoke(st)
+            try {
+                Thread.sleep(1000L)
+            } catch (_: InterruptedException) {
+                if (cancelled()) throw JobCancelledException()
+                return
+            }
+            if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+            }
+            try {
+                requestStatus()
+            } catch (_: Exception) {
+            }
+            awaitSync("PostJobPoll", 400L)
+        }
+    }
+
+    private fun isStatusBusy(status: CanonPrinterStatus): Boolean =
+        status.isBusy ||
+            status.state.equals("Busy", ignoreCase = true) ||
+            status.state.equals("Processing", ignoreCase = true) ||
+            status.state.equals("Cleaning", ignoreCase = true)
 
     fun executeMaintenancePayload(
         payload: ByteArray,
         waitSeconds: Int,
         isStatusOnly: Boolean = false,
         cancelled: () -> Boolean,
+        onPayloadSent: (() -> Unit)? = null,
         onTick: (elapsedSec: Int, status: CanonPrinterStatus?) -> Unit,
-    ): CanonPrinterStatus? {
+    ): MaintenanceExecutionResult {
         startStatusReader()
         val initialStatusAtMs = lastStatusAtMs
 
@@ -240,6 +320,7 @@ class CanonUsbTransport private constructor(
             }
             out.flush()
         }
+        onPayloadSent?.invoke()
 
         val totalWaitMs = waitSeconds.coerceAtLeast(1) * 1000L
         val startMs = System.currentTimeMillis()
@@ -247,15 +328,22 @@ class CanonUsbTransport private constructor(
         var lastTickSec = -1
         var lastTickStatusAtMs = initialStatusAtMs
         var sawBusy = false
+        var sawFreshReply = false
 
         while (true) {
             if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์หลุดการเชื่อมต่อระหว่างบำรุงรักษา")
+            }
 
             val now = System.currentTimeMillis()
             val elapsedMs = now - startMs
             val elapsedSec = (elapsedMs / 1000L).toInt()
             val status = lastStatus
             val statusTimestamp = lastStatusAtMs
+            if (statusTimestamp > initialStatusAtMs) {
+                sawFreshReply = true
+            }
 
             if (elapsedSec != lastTickSec || statusTimestamp != lastTickStatusAtMs) {
                 lastTickSec = elapsedSec
@@ -264,15 +352,12 @@ class CanonUsbTransport private constructor(
             }
 
             if (status != null) {
-                val printerBusy = status.isBusy ||
-                    status.state.equals("Busy", ignoreCase = true) ||
-                    status.state.equals("Processing", ignoreCase = true) ||
-                    status.state.equals("Cleaning", ignoreCase = true)
+                val printerBusy = isStatusBusy(status)
                 if (printerBusy) {
                     sawBusy = true
                 }
 
-                if (isStatusOnly && statusTimestamp > initialStatusAtMs && elapsedMs >= 1000L) {
+                if (isStatusOnly && sawFreshReply && elapsedMs >= 1000L) {
                     break
                 }
                 if (!isStatusOnly && sawBusy && !printerBusy && elapsedMs >= 4000L) {
@@ -300,7 +385,16 @@ class CanonUsbTransport private constructor(
             }
         }
 
-        return lastStatus
+        val finalStatus = lastStatus
+        if (lastStatusAtMs > initialStatusAtMs) {
+            sawFreshReply = true
+        }
+        val finalBusy = finalStatus != null && isStatusBusy(finalStatus)
+        val verified = (isStatusOnly && sawFreshReply) || (!isStatusOnly && sawBusy && !finalBusy)
+        return MaintenanceExecutionResult(
+            lastStatus = finalStatus,
+            verifiedByPrinter = verified,
+        )
     }
 
     fun cancelOnPrinter() {
@@ -347,6 +441,9 @@ class CanonUsbTransport private constructor(
         if (!req.queue(buf)) {
             throw IOException("เครื่องพิมพ์หลุดการเชื่อมต่อระหว่างส่งข้อมูล")
         }
+        var lastProgressMs = System.currentTimeMillis()
+        var wasRecoverablePause = false
+        var pauseRecoveryGranted = false
         while (true) {
             val completed = try {
                 conn.requestWait(1000)
@@ -354,21 +451,62 @@ class CanonUsbTransport private constructor(
                 null
             }
             if (completed === req) {
-                val sent = buf.position()
-                return if (sent in 1..expected) sent else expected
+                val rawPos = buf.position()
+                val sent = if (rawPos in 1..expected) rawPos else expected
+                if (sent > 0) {
+                    lastProgressMs = System.currentTimeMillis()
+                }
+                return sent
             }
             if (completed == null) {
-                if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                val curDev = usbManager.deviceList[device.deviceName]
+                if (curDev == null || curDev.vendorId != device.vendorId || curDev.productId != device.productId) {
                     req.cancel()
+                    try {
+                        conn.requestWait(500)
+                    } catch (_: Exception) {
+                    }
                     throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
                 }
                 if (cancelled()) {
                     req.cancel()
                     try {
-                        conn.requestWait(1500)
-                    } catch (_: TimeoutException) {
+                        conn.requestWait(1000)
+                    } catch (_: Exception) {
                     }
                     throw JobCancelledException()
+                }
+                val st = lastStatus
+                if (st != null && st.isError && !st.isPaperOut && !st.isCoverOpen) {
+                    req.cancel()
+                    try {
+                        conn.requestWait(500)
+                    } catch (_: Exception) {
+                    }
+                    throw IOException(st.humanMessage)
+                }
+                val isRecoverablePause = st?.isPaperOut == true || st?.isCoverOpen == true
+                if (isRecoverablePause) {
+                    wasRecoverablePause = true
+                } else if (wasRecoverablePause && !pauseRecoveryGranted) {
+                    lastProgressMs = System.currentTimeMillis()
+                    pauseRecoveryGranted = true
+                }
+                val stallLimitMs = if (isRecoverablePause) 5 * 60_000L else 90_000L
+                if (System.currentTimeMillis() - lastProgressMs > stallLimitMs) {
+                    req.cancel()
+                    try {
+                        conn.requestWait(500)
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        softReset()
+                    } catch (_: Exception) {
+                    }
+                    throw IOException(
+                        st?.takeIf { it.isError }?.humanMessage
+                            ?: "เครื่องพิมพ์หยุดรับข้อมูลเกินกำหนด (${stallLimitMs / 1000} วินาที)",
+                    )
                 }
             }
         }
@@ -540,6 +678,79 @@ class CanonUsbTransport private constructor(
                 UsbSessionLock.putCachedInfo(key, detected)
             }
             return detected to ifaces
+        }
+
+        fun resolveTargetDevice(context: Context, target: PrinterTargetIdentity): UsbDevice? {
+            val candidates = listConnectedPrinters(context).filter {
+                it.vendorId == target.vendorId && it.productId == target.productId
+            }
+            if (candidates.isEmpty()) return null
+
+            if (target.serial.isNotBlank()) {
+                for (dev in candidates) {
+                    val cachedSerial = UsbSessionLock.getCachedInfo(cacheKey(dev))?.serial
+                    if (!cachedSerial.isNullOrBlank() && cachedSerial.equals(target.serial, ignoreCase = true)) {
+                        return dev
+                    }
+                    val usbSerial = try {
+                        dev.serialNumber
+                    } catch (_: SecurityException) {
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!usbSerial.isNullOrBlank() && usbSerial.equals(target.serial, ignoreCase = true)) {
+                        return dev
+                    }
+                }
+
+                val mgr = usbManager(context)
+                for (dev in candidates) {
+                    val key = cacheKey(dev)
+                    val cached = UsbSessionLock.getCachedInfo(key)
+                    if (cached != null && cached.rawDeviceId.isNotEmpty()) continue
+                    if (!mgr.hasPermission(dev)) continue
+
+                    var lockedHere = false
+                    val canProbe = when {
+                        UsbSessionLock.lock.isHeldByCurrentThread -> true
+                        !UsbSessionLock.isBusy && UsbSessionLock.lock.tryLock() -> {
+                            lockedHere = true
+                            true
+                        }
+                        else -> false
+                    }
+                    if (!canProbe) continue
+
+                    try {
+                        val rawDevId = try {
+                            open(context, dev).use { it.readDeviceId() }
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (rawDevId.isNotEmpty()) {
+                            val detected = CanonModelDetector.detect(
+                                vendorId = dev.vendorId,
+                                productId = dev.productId,
+                                deviceId = rawDevId,
+                                fallbackProductName = dev.productName.orEmpty(),
+                            )
+                            UsbSessionLock.putCachedInfo(key, detected)
+                            if (detected.serial.equals(target.serial, ignoreCase = true)) {
+                                return dev
+                            }
+                        }
+                    } finally {
+                        if (lockedHere) {
+                            UsbSessionLock.lock.unlock()
+                        }
+                    }
+                }
+                return null
+            }
+
+            return candidates.firstOrNull { it.deviceName == target.lastDeviceName }
+                ?: if (candidates.size == 1) candidates[0] else null
         }
     }
 }

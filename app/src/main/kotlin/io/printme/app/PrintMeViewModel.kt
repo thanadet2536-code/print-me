@@ -20,12 +20,14 @@ import io.printme.app.render.PrintSource
 import io.printme.app.service.ActivePrintJobState
 import io.printme.app.service.PrintJobForegroundService
 import io.printme.app.service.PrintJobStateHolder
+import io.printme.app.service.SpoolManager
 import io.printme.app.update.AppUpdater
 import io.printme.app.update.ReleaseInfo
 import io.printme.app.update.UpdateCheckResult
 import io.printme.app.update.UpdateInstallResult
 import io.printme.app.usb.CanonUsbTransport
 import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.app.usb.PrinterTargetIdentity
 import io.printme.app.usb.UsbPrinterMonitor
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
@@ -99,6 +101,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _previewLoading = MutableStateFlow(false)
     val previewLoading: StateFlow<Boolean> = _previewLoading.asStateFlow()
 
+    private val _isEnqueueing = MutableStateFlow(false)
+    val isEnqueueing: StateFlow<Boolean> = _isEnqueueing.asStateFlow()
+
     private val _githubRepo = MutableStateFlow(prefs.getGithubRepo(BuildConfig.DEFAULT_GITHUB_REPO))
     val githubRepo: StateFlow<String> = _githubRepo.asStateFlow()
 
@@ -141,6 +146,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         observeJobCompletions()
         observePrintersForProtocolMap()
         maybeRunSilentUpdateCheck()
+        viewModelScope.launch(Dispatchers.IO) {
+            SpoolManager.pruneOrphanedSpoolFiles(appContext)
+        }
     }
 
     override fun onCleared() {
@@ -150,6 +158,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observePrintersForProtocolMap() {
         viewModelScope.launch {
+            var lastActiveKey: String? = printers.value.firstOrNull()?.deviceKey
             monitor.printers.collect { list ->
                 if (list.isNotEmpty()) {
                     val updated = _protocolOverrides.value.toMutableMap()
@@ -164,6 +173,11 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                         _protocolOverrides.value = updated
                     }
                 }
+                val activeKey = list.firstOrNull()?.deviceKey
+                if (activeKey != lastActiveKey) {
+                    lastActiveKey = activeKey
+                    startDeepCleanTickerIfNeeded()
+                }
             }
         }
     }
@@ -174,10 +188,12 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             var lastFinished = jobState.value.finishedMessage
             var lastError = jobState.value.errorMessage
             jobState.collect { st ->
-                val finishedTransition = wasRunning && !st.isRunning
+                val runningChanged = wasRunning != st.isRunning
                 val messageChanged = st.finishedMessage != lastFinished || st.errorMessage != lastError
-                if (finishedTransition || (!st.isRunning && messageChanged)) {
+                if (runningChanged || messageChanged) {
                     refreshHistories()
+                } else {
+                    startDeepCleanTickerIfNeeded()
                 }
                 wasRunning = st.isRunning
                 lastFinished = st.finishedMessage
@@ -187,7 +203,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun maybeRunSilentUpdateCheck() {
-        if (!AppUpdater.isSupported || !prefs.getAutoCheckUpdates()) return
+        if (!BuildConfig.SELF_UPDATE_ENABLED || !AppUpdater.isSupported || !prefs.getAutoCheckUpdates()) return
         val now = System.currentTimeMillis()
         if (now - prefs.getLastUpdateCheckMs() < AUTO_CHECK_INTERVAL_MS) return
         val repo = _githubRepo.value.trim()
@@ -247,12 +263,12 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         startDeepCleanTickerIfNeeded()
     }
 
-    fun deepCleanCount24h(): Int = prefs.getDeepCleanCountLast24h()
+    private fun activePrinterDeviceKey(): String? = printers.value.firstOrNull()?.deviceKey
+
+    fun deepCleanCount24h(): Int = prefs.getDeepCleanCountLast24h(activePrinterDeviceKey())
 
     private fun computeDeepCleanRemainingSec(): Long {
-        val lastMs = prefs.getLastDeepCleanMs()
-        if (lastMs <= 0L) return 0L
-        val remainingMs = (lastMs + CanonMaintenance.DEEP_CLEAN_REST_MS) - System.currentTimeMillis()
+        val remainingMs = prefs.getRemainingDeepCleanCooldownMs(activePrinterDeviceKey())
         return if (remainingMs > 0L) (remainingMs + 999L) / 1000L else 0L
     }
 
@@ -343,7 +359,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         if (profile != null) {
             updateOptions { it.copy(safeBottomMargin = profile.defaultSafeBottomMargin) }
         }
-        monitor.refreshSync()
+        monitor.requestRefresh()
     }
 
     fun selectPdfUri(uri: Uri) {
@@ -432,29 +448,67 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startPrint() {
+        if (_isEnqueueing.value) return
         val src = _selectedSource.value ?: return
         val printer = printers.value.firstOrNull()
         if (printer == null) {
             PrintJobStateHolder.update {
-                it.copy(errorMessage = "ไม่พบเครื่องพิมพ์ USB — กรุณาเสียบสาย USB OTG ก่อนสั่งพิมพ์")
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "ไม่พบเครื่องพิมพ์ USB — กรุณาเสียบสาย USB OTG ก่อนสั่งพิมพ์",
+                )
             }
             return
         }
         if (!printer.hasPermission) {
             requestUsbPermission(printer)
             PrintJobStateHolder.update {
-                it.copy(errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งพิมพ์อีกครั้ง")
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งพิมพ์อีกครั้ง",
+                )
+            }
+            return
+        }
+        if (CanonMaintenance.isUnsupportedNcceModel(printer.detected)) {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้",
+                )
             }
             return
         }
         PrintJobStateHolder.clearBanner()
-        PrintJobForegroundService.startPrint(
-            context = appContext,
-            device = printer.device,
-            profile = printer.effectiveProfile,
-            source = src,
-            options = _options.value,
+        val optionsSnapshot = _options.value
+        val target = PrinterTargetIdentity(
+            vendorId = printer.device.vendorId,
+            productId = printer.device.productId,
+            serial = printer.detected.serial,
+            lastDeviceName = printer.device.deviceName,
         )
+        viewModelScope.launch {
+            _isEnqueueing.value = true
+            try {
+                val spooled = SpoolManager.spoolSourceStrict(appContext, src)
+                PrintJobForegroundService.enqueueSpooledPrint(
+                    context = appContext,
+                    target = target,
+                    profile = printer.effectiveProfile,
+                    spooledSource = spooled,
+                    options = optionsSnapshot,
+                )
+            } catch (e: Exception) {
+                PrintJobStateHolder.update {
+                    it.copy(
+                        finishedMessage = null,
+                        errorMessage = e.message ?: "ไม่สามารถเตรียมไฟล์เข้าคิวพิมพ์ได้ (${e.javaClass.simpleName})",
+                    )
+                }
+            } finally {
+                _isEnqueueing.value = false
+            }
+        }
     }
 
     fun runMaintenance(
@@ -465,7 +519,34 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         if (!printer.hasPermission) {
             requestUsbPermission(printer)
             PrintJobStateHolder.update {
-                it.copy(errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งบำรุงรักษาอีกครั้ง")
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "กรุณากด 'อนุญาต' ในกล่องสิทธิ์ USB แล้วกดสั่งบำรุงรักษาอีกครั้ง",
+                )
+            }
+            return
+        }
+        if (CanonMaintenance.isUnsupportedNcceModel(printer.detected)) {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับคำสั่งบำรุงรักษาผ่าน USB ในเวอร์ชันนี้",
+                )
+            }
+            return
+        }
+        val protocolOverride = getMaintenanceProtocol(printer)
+        val resolvedProtocol = CanonMaintenance.resolveProtocol(
+            profile = printer.effectiveProfile,
+            productId = printer.device.productId,
+            modelName = printer.detected.modelName,
+            override = protocolOverride,
+        )
+        if (!CanonMaintenance.isActionSupported(action, resolvedProtocol)) {
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, resolvedProtocol)
+                ?: "โปรโตคอล ${resolvedProtocol.displayName} ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB"
+            PrintJobStateHolder.update {
+                it.copy(finishedMessage = null, errorMessage = reason)
             }
             return
         }
@@ -481,10 +562,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             }
             else -> Unit
         }
-        val protocolOverride = getMaintenanceProtocol(printer)
+        val target = PrinterTargetIdentity(
+            vendorId = printer.device.vendorId,
+            productId = printer.device.productId,
+            serial = printer.detected.serial,
+            lastDeviceName = printer.device.deviceName,
+        )
         PrintJobForegroundService.startMaintenance(
             context = appContext,
-            device = printer.device,
+            target = target,
             profile = printer.effectiveProfile,
             action = action,
             inkGroup = inkGroup,
@@ -585,7 +671,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     fun checkForUpdate(repoInput: String) {
         val cleaned = repoInput.trim()
         setGithubRepo(cleaned)
-        if (!AppUpdater.isSupported) {
+        if (!BuildConfig.SELF_UPDATE_ENABLED || !AppUpdater.isSupported) {
             _updateUi.value = UpdateUiState.Message(
                 "APK เวอร์ชัน Offline ไม่ขอสิทธิ์อินเทอร์เน็ต — แนะนำติดตั้งแอป Obtainium แล้วเพิ่มลิงก์ GitHub Repo ของคุณเพื่อกดอัปเดตได้ทันที",
                 isError = false,
@@ -610,6 +696,13 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun downloadAndInstallUpdate(release: ReleaseInfo) {
+        if (!BuildConfig.SELF_UPDATE_ENABLED || !AppUpdater.isSupported) {
+            _updateUi.value = UpdateUiState.Message(
+                "เวอร์ชัน Offline ไม่รองรับการดาวน์โหลดในตัว",
+                isError = true,
+            )
+            return
+        }
         viewModelScope.launch {
             _updateUi.value = UpdateUiState.Downloading(release, 0)
             when (

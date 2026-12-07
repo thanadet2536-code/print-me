@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,12 +29,16 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import io.printme.app.render.PrintSource
 import io.printme.app.service.ActivePrintJobState
 import io.printme.app.usb.ConnectedPrinterUi
+import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
@@ -75,6 +81,7 @@ fun PreviewScreen(
     totalPages: Int,
     printers: List<ConnectedPrinterUi>,
     jobState: ActivePrintJobState,
+    isEnqueueing: Boolean = false,
     onBack: () -> Unit,
     onPageChange: (Int) -> Unit,
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
@@ -84,6 +91,8 @@ fun PreviewScreen(
     onDismissBanner: () -> Unit,
 ) {
     val activePrinter = printers.firstOrNull()
+    val isNcceUnsupported = activePrinter != null && CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
+    val canStartPrint = activePrinter != null && !isEnqueueing && !isNcceUnsupported
     val paperRatio = options.paperSize.widthPt.toFloat() / options.paperSize.heightPt.toFloat()
 
     Scaffold(
@@ -108,7 +117,7 @@ fun PreviewScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (activePrinter != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                            color = if (activePrinter != null && !isNcceUnsupported) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
                         )
                     }
                 },
@@ -125,12 +134,28 @@ fun PreviewScreen(
                     if (jobState.isRunning) {
                         Button(
                             onClick = onPrint,
-                            enabled = activePrinter != null,
+                            enabled = canStartPrint,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
+                            if (isEnqueueing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+                            } else {
+                                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
+                            }
                             Spacer(Modifier.width(6.dp))
-                            Text("เพิ่มเข้าคิวพิมพ์")
+                            Text(
+                                when {
+                                    isEnqueueing -> "กำลังเตรียมไฟล์เข้าคิว..."
+                                    isNcceUnsupported -> "รุ่น NCCe ยังไม่รองรับ"
+                                    else -> "เพิ่มเข้าคิวพิมพ์"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         OutlinedButton(
                             onClick = { onCancelPrint(jobState.activeJobId) },
@@ -141,14 +166,24 @@ fun PreviewScreen(
                     } else {
                         Button(
                             onClick = onPrint,
-                            enabled = activePrinter != null,
+                            enabled = canStartPrint,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Default.Print, contentDescription = null)
+                            if (isEnqueueing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+                            } else {
+                                Icon(Icons.Default.Print, contentDescription = null)
+                            }
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 when {
                                     activePrinter == null -> "เสียบสาย USB เครื่องพิมพ์ก่อน"
+                                    isNcceUnsupported -> "รุ่นนี้ใช้โปรโตคอล NCCe (ยังไม่รองรับใน v0.2.1)"
+                                    isEnqueueing -> "กำลังเตรียมไฟล์เข้าคิว..."
                                     !activePrinter.hasPermission -> "ขอสิทธิ์ USB และสั่งพิมพ์"
                                     else -> "สั่งพิมพ์ผ่าน USB"
                                 },
@@ -173,6 +208,30 @@ fun PreviewScreen(
                 onDismiss = onDismissBanner,
                 onClearQueue = onClearQueue,
             )
+
+            if (isNcceUnsupported) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                        Text(
+                            "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ (เช่น G2020/G3020/TS3400) จึงถูกบล็อกการสั่งพิมพ์แบบ BJRaster3 ใน v0.2.1 เพื่อป้องกันเครื่องรับไบต์ผิดพลาด (รอโปรโตคอล PWG-over-IVEC ใน Phase 3)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
 
             // Interactive Page Preview Box
             Box(

@@ -94,6 +94,8 @@ fun MaintenanceScreen(
     onDismissBanner: () -> Unit,
 ) {
     val activePrinter = printers.firstOrNull()
+    val isNcceUnsupported = activePrinter != null && CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
+    val canSendUsb = activePrinter != null && !isNcceUnsupported
     var selectedInkGroup by remember { mutableStateOf(InkGroup.ALL) }
     var showDeepCleanConfirm by remember { mutableStateOf(false) }
     var guideExpanded by remember { mutableStateOf(activePrinter == null) }
@@ -146,7 +148,7 @@ fun MaintenanceScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (activePrinter != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                            color = if (canSendUsb) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
                         )
                     }
                 },
@@ -206,12 +208,44 @@ fun MaintenanceScreen(
                 }
             }
 
+            if (isNcceUnsupported) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ (ยังไม่รองรับคำสั่ง USB ใน v0.2.1)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                "เครื่องที่เชื่อมต่อ (${activePrinter!!.detected.modelName}) ใช้โปรโตคอล NCCe จึงยังไม่สามารถส่งคำสั่งบำรุงรักษาแบบ BJRaster3 หรือ IVEC XML รุ่นก่อนผ่าน USB ได้ เพื่อป้องกันการส่งไบต์ที่ไม่เข้ากัน กรุณาใช้คู่มือกดปุ่มหน้าเครื่องด้านล่างแทนจนกว่า Phase 3 จะรองรับ PWG-over-IVEC",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Live Status & Ink Telemetry Card
             LiveTelemetryCard(
-                activePrinter = activePrinter,
+                canSendUsb = canSendUsb,
                 jobState = jobState,
                 onRefreshStatus = {
-                    if (activePrinter != null) {
+                    if (activePrinter != null && canSendUsb) {
                         onRunMaintenance(activePrinter, MaintenanceAction.STATUS_REFRESH, InkGroup.ALL)
                     }
                 },
@@ -243,7 +277,7 @@ fun MaintenanceScreen(
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                             Text(
-                                "แนะนำให้รอครบ 10 นาทีเพื่อให้หมึกไหลเข้าหัวพิมพ์และลดความร้อน ก่อนสั่งล้างขั้นลึกซ้ำ",
+                                "ระบบล็อกปุ่มล้างหัวพิมพ์ขั้นลึกชั่วคราวจนกว่าจะครบ 10 นาที เพื่อให้หมึกไหลเข้าหัวพิมพ์และลดความร้อนก่อนสั่งซ้ำ",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
@@ -296,7 +330,7 @@ fun MaintenanceScreen(
                                         onSelectProtocol(activePrinter, protocol)
                                     }
                                 },
-                                enabled = activePrinter != null,
+                                enabled = canSendUsb,
                                 label = { Text(protocol.displayName) },
                             )
                         }
@@ -347,65 +381,89 @@ fun MaintenanceScreen(
             )
 
             // 1. Nozzle Check
+            val nozzleSupported = CanonMaintenance.isActionSupported(MaintenanceAction.NOZZLE_CHECK, resolvedProtocol)
             MaintenanceActionCard(
                 title = MaintenanceAction.NOZZLE_CHECK.displayName,
                 subtitle = "ใช้เวลา ~${MaintenanceAction.NOZZLE_CHECK.estimatedSeconds} วินาที • ต้องใส่กระดาษธรรมดา A4 อย่างน้อย 1 แผ่น เพื่อพิมพ์ตารางเช็กเส้นหมึกขาด/สีเพี้ยน",
                 buttonLabel = "พิมพ์ลายเช็กหัวพิมพ์",
                 icon = Icons.Default.Print,
-                enabled = activePrinter != null,
+                enabled = canSendUsb && nozzleSupported,
+                unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.NOZZLE_CHECK, resolvedProtocol),
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.NOZZLE_CHECK, InkGroup.ALL) }
                 },
             )
 
             // 2. Regular Cleaning
+            val cleanRegularSupported = CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol)
             MaintenanceActionCard(
                 title = MaintenanceAction.CLEAN_REGULAR.displayName,
                 subtitle = "ใช้เวลา ~${MaintenanceAction.CLEAN_REGULAR.estimatedSeconds} วินาที • กลุ่มหมึก: ${selectedInkGroup.displayName} • แก้ปัญหาเส้นขาดเล็กน้อย",
                 buttonLabel = "ล้างหัวพิมพ์ปกติ (~65 วิ)",
                 icon = Icons.Default.CleaningServices,
-                enabled = activePrinter != null,
+                enabled = canSendUsb && cleanRegularSupported,
+                unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol),
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.CLEAN_REGULAR, selectedInkGroup) }
                 },
             )
 
             // 3. Deep Cleaning
+            val deepCleanSupported = CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_DEEP, resolvedProtocol)
+            val deepCleanButtonLabel = if (deepCleanRestRemainingSec > 0L) {
+                val mins = deepCleanRestRemainingSec / 60L
+                val secs = deepCleanRestRemainingSec % 60L
+                String.format(Locale.US, "พักหัวพิมพ์อีก %02d:%02d นาที", mins, secs)
+            } else {
+                "ล้างหัวพิมพ์ขั้นลึก (~150 วิ)"
+            }
             MaintenanceActionCard(
                 title = MaintenanceAction.CLEAN_DEEP.displayName,
-                subtitle = "ใช้เวลา ~${MaintenanceAction.CLEAN_DEEP.estimatedSeconds} วินาที • กลุ่มหมึก: ${selectedInkGroup.displayName} • ใช้หมึกสูงมาก ใช้เมื่อล้างปกติแล้วยังไม่ออก",
-                buttonLabel = "ล้างหัวพิมพ์ขั้นลึก (~150 วิ)",
+                subtitle = "ใช้เวลา ~${MaintenanceAction.CLEAN_DEEP.estimatedSeconds} วินาที • กลุ่มหมึก: ${selectedInkGroup.displayName} • ใช้หมึกสูงมาก ใช้เมื่อล้างปกติแล้วยังไม่ออก (มีระบบล็อกพักหัวพิมพ์ 10 นาที)",
+                buttonLabel = deepCleanButtonLabel,
                 icon = Icons.Default.WaterDrop,
-                enabled = activePrinter != null,
+                enabled = canSendUsb && deepCleanSupported && deepCleanRestRemainingSec <= 0L,
                 isWarning = true,
+                unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.CLEAN_DEEP, resolvedProtocol),
                 onClick = { showDeepCleanConfirm = true },
             )
 
             // 4. Roller Cleaning
+            val rollerSupported = CanonMaintenance.isActionSupported(MaintenanceAction.ROLLER_CLEAN, resolvedProtocol)
+            val rollerUnsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.ROLLER_CLEAN, resolvedProtocol)
             MaintenanceActionCard(
                 title = MaintenanceAction.ROLLER_CLEAN.displayName,
                 subtitle = "ใช้เวลา ~${MaintenanceAction.ROLLER_CLEAN.estimatedSeconds} วินาที • ต้องใส่กระดาษธรรมดา A4 อย่างน้อย 1 แผ่น เพื่อล้างฝุ่นลูกยางป้อนกระดาษ",
-                buttonLabel = "ล้างลูกยางดึงกระดาษ",
+                buttonLabel = if (rollerSupported) "ล้างลูกยางดึงกระดาษ" else "ไม่รองรับผ่าน USB (ใช้ปุ่มหน้าเครื่องแทน)",
                 icon = Icons.Default.Build,
-                enabled = activePrinter != null,
+                enabled = canSendUsb && rollerSupported,
+                unsupportedReason = rollerUnsupportedReason,
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.ROLLER_CLEAN, InkGroup.ALL) }
                 },
             )
 
             // 5. Bottom Plate Cleaning
+            val bottomPlateSupported = CanonMaintenance.isActionSupported(MaintenanceAction.BOTTOM_PLATE_CLEAN, resolvedProtocol)
+            val bottomPlateUnsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.BOTTOM_PLATE_CLEAN, resolvedProtocol)
             MaintenanceActionCard(
                 title = MaintenanceAction.BOTTOM_PLATE_CLEAN.displayName,
                 subtitle = "ใช้เวลา ~${MaintenanceAction.BOTTOM_PLATE_CLEAN.estimatedSeconds} วินาที • ทิป: พับกระดาษ A4 ครึ่งแผ่นตามขวางแล้วคลี่ออก ใส่ในถาดด้านหลังเพื่อซับคราบหมึกแผ่นรองรางกระดาษ",
-                buttonLabel = "เช็ดคราบหมึกแผ่นรอง",
+                buttonLabel = if (bottomPlateSupported) "เช็ดคราบหมึกแผ่นรอง" else "ไม่รองรับผ่าน USB (ใช้ปุ่มหน้าเครื่องแทน)",
                 icon = Icons.Default.CleaningServices,
-                enabled = activePrinter != null,
+                enabled = canSendUsb && bottomPlateSupported,
+                unsupportedReason = bottomPlateUnsupportedReason,
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.BOTTOM_PLATE_CLEAN, InkGroup.ALL) }
                 },
             )
 
             // 6. Quiet Mode Toggle Card
+            val quietOnSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_ON, resolvedProtocol)
+            val quietOffSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_OFF, resolvedProtocol)
+            val quietUnsupportedReason =
+                CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.QUIET_MODE_ON, resolvedProtocol)
+                    ?: CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.QUIET_MODE_OFF, resolvedProtocol)
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -433,6 +491,30 @@ fun MaintenanceScreen(
                             )
                         }
                     }
+                    if (!quietUnsupportedReason.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    quietUnsupportedReason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -441,7 +523,7 @@ fun MaintenanceScreen(
                             onClick = {
                                 activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_ON, InkGroup.ALL) }
                             },
-                            enabled = activePrinter != null,
+                            enabled = canSendUsb && quietOnSupported,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("เปิดพิมพ์เงียบ")
@@ -450,7 +532,7 @@ fun MaintenanceScreen(
                             onClick = {
                                 activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_OFF, InkGroup.ALL) }
                             },
-                            enabled = activePrinter != null,
+                            enabled = canSendUsb && quietOffSupported,
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("ปิดพิมพ์เงียบ")
@@ -593,7 +675,7 @@ fun MaintenanceScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveTelemetryCard(
-    activePrinter: ConnectedPrinterUi?,
+    canSendUsb: Boolean,
     jobState: ActivePrintJobState,
     onRefreshStatus: () -> Unit,
 ) {
@@ -616,7 +698,7 @@ private fun LiveTelemetryCard(
                 )
                 Button(
                     onClick = onRefreshStatus,
-                    enabled = activePrinter != null,
+                    enabled = canSendUsb,
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -733,6 +815,7 @@ private fun MaintenanceActionCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     enabled: Boolean,
     isWarning: Boolean = false,
+    unsupportedReason: String? = null,
     onClick: () -> Unit,
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -756,6 +839,27 @@ private fun MaintenanceActionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (!unsupportedReason.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(unsupportedReason, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             if (isWarning) {
@@ -802,9 +906,15 @@ private fun DeepCleanConfirmDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (restRemainingSec > 0L) {
-                    val mins = (restRemainingSec + 59) / 60
+                    val mins = restRemainingSec / 60L
+                    val secs = restRemainingSec % 60L
                     Text(
-                        "⚠️ ขณะนี้ยังไม่ครบเวลาพักหัวพิมพ์ 10 นาที (เหลืออีก ~$mins นาที) แนะนำให้รอครบเวลาก่อน",
+                        String.format(
+                            Locale.US,
+                            "⚠️ ขณะนี้ยังไม่ครบเวลาพักหัวพิมพ์ 10 นาที (เหลืออีก %02d:%02d นาที) ระบบล็อกไม่ให้ส่งคำสั่งซ้ำจนกว่าจะครบเวลา",
+                            mins,
+                            secs,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.SemiBold,
@@ -828,9 +938,18 @@ private fun DeepCleanConfirmDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                enabled = restRemainingSec <= 0L,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             ) {
-                Text("ยืนยันเริ่มล้างขั้นลึก")
+                Text(
+                    if (restRemainingSec > 0L) {
+                        val mins = restRemainingSec / 60L
+                        val secs = restRemainingSec % 60L
+                        String.format(Locale.US, "พักหัวพิมพ์อีก %02d:%02d", mins, secs)
+                    } else {
+                        "ยืนยันเริ่มล้างขั้นลึก"
+                    },
+                )
             }
         },
         dismissButton = {
@@ -890,8 +1009,13 @@ private fun MaintenanceHistoryCard(history: List<MaintenanceRecord>) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val verifyTag = if (rec.success) {
+                                if (rec.verified) "ยืนยันจากเครื่อง" else "ส่งคำสั่งแล้ว (รุ่นนี้ไม่ยืนยันกลับ)"
+                            } else {
+                                "ไม่สำเร็จ"
+                            }
                             Text(
-                                "${rec.printerName} • ${rec.protocolUsed} • ${formatter.format(Date(rec.timestampMs))}",
+                                "${rec.printerName} • ${rec.protocolUsed} • $verifyTag • ${formatter.format(Date(rec.timestampMs))}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

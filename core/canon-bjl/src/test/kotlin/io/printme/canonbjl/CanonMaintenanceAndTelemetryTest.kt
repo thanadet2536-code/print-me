@@ -5,7 +5,9 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
@@ -157,13 +159,13 @@ class CanonMaintenanceAndTelemetryTest {
 
         val roller = CanonMaintenance.buildPayload(
             action = MaintenanceAction.ROLLER_CLEAN,
-            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
         )
         assertTrue(indexOfBytes(roller, (escPrefix + "BJLSTART\n@RollerCleaning=1\nBJLEND\n".toByteArray(Charsets.US_ASCII))) >= 0)
 
         val bottom = CanonMaintenance.buildPayload(
             action = MaintenanceAction.BOTTOM_PLATE_CLEAN,
-            resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+            resolvedProtocol = MaintenanceProtocol.BJL_CLASSIC,
         )
         assertTrue(indexOfBytes(bottom, (escPrefix + "BJLSTART\n@BottomPlateCleaning=1\nBJLEND\n".toByteArray(Charsets.US_ASCII))) >= 0)
 
@@ -181,9 +183,119 @@ class CanonMaintenanceAndTelemetryTest {
     }
 
     @Test
+    fun ncceModelsAreFlaggedUnsupportedAndNotMatchedAsIvecXml() {
+        fun detectedWith(
+            modelName: String,
+            isNewerNcceModel: Boolean = false,
+            supportsBjraster3: Boolean = true,
+            productId: Int = 0,
+        ) = DetectedPrinterInfo(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = productId,
+            rawDeviceId = "",
+            manufacturer = "Canon",
+            modelName = modelName,
+            commands = emptyList(),
+            serial = "SER123",
+            profile = CanonModelProfile.G2000_G2010,
+            matchedBy = "test",
+            isNewerNcceModel = isNewerNcceModel,
+            supportsBjraster3 = supportsBjraster3,
+        )
+
+        for (ncceModel in listOf("Canon G2020", "G3020 series", "Canon TS3400")) {
+            val info = detectedWith(modelName = ncceModel)
+            assertTrue("Expected $ncceModel to be flagged unsupported NCCe", CanonMaintenance.isUnsupportedNcceModel(info))
+            assertEquals(
+                "Expected $ncceModel NOT to match IVEC_XML",
+                MaintenanceProtocol.BJL_CLASSIC,
+                CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0, modelName = ncceModel),
+            )
+        }
+
+        val cmdNcceOnly = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0,
+            deviceId = "MFG:Canon;MDL:Future PIXMA;CMD:NCCe,URF;",
+        )
+        assertTrue(cmdNcceOnly.isNewerNcceModel)
+        assertFalse(cmdNcceOnly.supportsBjraster3)
+        assertTrue(CanonMaintenance.isUnsupportedNcceModel(cmdNcceOnly))
+
+        val explicitFlagNcce = detectedWith(
+            modelName = "Canon PIXMA Custom",
+            isNewerNcceModel = true,
+            supportsBjraster3 = false,
+        )
+        assertTrue(CanonMaintenance.isUnsupportedNcceModel(explicitFlagNcce))
+
+        for ((ivecModel, pid) in listOf("Canon G2010" to 0x183A, "Canon G1010" to 0x1839, "Canon G3010" to 0)) {
+            val info = detectedWith(modelName = ivecModel, productId = pid)
+            assertFalse("Expected $ivecModel to be supported", CanonMaintenance.isUnsupportedNcceModel(info))
+            assertEquals(
+                "Expected $ivecModel to resolve to IVEC_XML via IVEC_MODEL_REGEX",
+                MaintenanceProtocol.IVEC_XML,
+                CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0, modelName = ivecModel),
+            )
+        }
+    }
+
+    @Test
+    fun ivecXmlRejectsUnsupportedMaintenanceActionsWithoutBjlFallback() {
+        val unsupported = listOf(
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )
+        for (action in unsupported) {
+            assertFalse(
+                "Expected $action to be unsupported on IVEC_XML",
+                CanonMaintenance.isActionSupported(action, MaintenanceProtocol.IVEC_XML),
+            )
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.IVEC_XML)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("IVEC XML"))
+
+            try {
+                CanonMaintenance.buildPayload(
+                    action = action,
+                    resolvedProtocol = MaintenanceProtocol.IVEC_XML,
+                )
+                fail("Expected IllegalArgumentException for $action on IVEC_XML")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message?.contains("IVEC XML") == true)
+            }
+
+            assertTrue(
+                "Expected $action to be supported on BJL_CLASSIC",
+                CanonMaintenance.isActionSupported(action, MaintenanceProtocol.BJL_CLASSIC),
+            )
+            assertNull(CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.BJL_CLASSIC))
+        }
+
+        val supportedIvec = listOf(
+            MaintenanceAction.STATUS_REFRESH,
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+        )
+        for (action in supportedIvec) {
+            assertTrue(CanonMaintenance.isActionSupported(action, MaintenanceProtocol.IVEC_XML))
+            assertNull(CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.IVEC_XML))
+        }
+    }
+
+    @Test
     fun hardwareGuidesProvideThaiCheatSheetsForAllFamilies() {
-        val g2010 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "G2010 series")
+        val g2010 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "Canon G2010")
+        assertTrue(g2010.entries.any { it.codeOrSignal == "เลข 9" })
         assertTrue(g2010.entries.any { it.codeOrSignal.contains("10") })
+        assertTrue(g2010.entries.any { it.codeOrSignal == "เลข 11" })
+        assertEquals(
+            listOf("เลข 1", "เลข 2", "เลข 3", "เลข 4 / 5", "เลข 6", "เลข 7", "เลข 8 / Stop 5 วิ", "เลข 9", "เลข 10", "เลข 11"),
+            g2010.entries.map { it.codeOrSignal },
+        )
         assertTrue(g2010.inkNoteThai.contains("ช่องใส"))
 
         val g2000 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x1795, modelName = "G2000 series")

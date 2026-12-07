@@ -3,6 +3,7 @@ package io.printme.app.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.MaintenanceProtocol
 import io.printme.canonbjl.PaperSize
@@ -17,6 +18,7 @@ data class MaintenanceRecord(
     val actionTitle: String,
     val protocolUsed: String,
     val success: Boolean,
+    val verified: Boolean = true,
 )
 
 data class PrintHistoryRecord(
@@ -97,17 +99,68 @@ class PrintMePreferences(context: Context) {
         prefs.edit().putString("maint_proto_$deviceKey", protocol.id).apply()
     }
 
-    fun getLastDeepCleanMs(): Long =
-        prefs.getLong(KEY_LAST_DEEP_CLEAN_MS, 0L)
-
-    fun getDeepCleanCountLast24h(): Int {
+    fun markDeepCleanDispatched(deviceKey: String, timestampMs: Long = System.currentTimeMillis()) {
         synchronized(historyLock) {
-            val cutoff = System.currentTimeMillis() - ONE_DAY_MS
-            return readLongList(KEY_DEEP_CLEAN_TIMESTAMPS).count { it >= cutoff }
+            val cutoff = maxOf(System.currentTimeMillis(), timestampMs) - ONE_DAY_MS
+            val editor = prefs.edit()
+
+            val globalLast = prefs.getLong(KEY_LAST_DEEP_CLEAN_MS, 0L)
+            val globalTimestamps = readLongList(KEY_DEEP_CLEAN_TIMESTAMPS)
+                .filter { it >= cutoff }
+                .toMutableList()
+            globalTimestamps.add(timestampMs)
+            editor.putLong(KEY_LAST_DEEP_CLEAN_MS, maxOf(globalLast, timestampMs))
+            editor.putString(KEY_DEEP_CLEAN_TIMESTAMPS, JSONArray(globalTimestamps).toString())
+
+            if (deviceKey.isNotBlank()) {
+                val devLastKey = lastDeepCleanKey(deviceKey)
+                val devTsKey = deepCleanTimestampsKey(deviceKey)
+                val devLast = prefs.getLong(devLastKey, 0L)
+                val devTimestamps = readLongList(devTsKey)
+                    .filter { it >= cutoff }
+                    .toMutableList()
+                devTimestamps.add(timestampMs)
+                editor.putLong(devLastKey, maxOf(devLast, timestampMs))
+                editor.putString(devTsKey, JSONArray(devTimestamps).toString())
+            }
+            editor.apply()
         }
     }
 
-    fun recordMaintenance(record: MaintenanceRecord, isDeepClean: Boolean = false) {
+    fun getLastDeepCleanMs(deviceKey: String? = null): Long {
+        synchronized(historyLock) {
+            return if (!deviceKey.isNullOrBlank()) {
+                prefs.getLong(lastDeepCleanKey(deviceKey), 0L)
+            } else {
+                prefs.getLong(KEY_LAST_DEEP_CLEAN_MS, 0L)
+            }
+        }
+    }
+
+    fun getRemainingDeepCleanCooldownMs(
+        deviceKey: String? = null,
+        cooldownMs: Long = CanonMaintenance.DEEP_CLEAN_REST_MS,
+    ): Long {
+        val lastMs = getLastDeepCleanMs(deviceKey)
+        if (lastMs <= 0L) return 0L
+        val elapsed = System.currentTimeMillis() - lastMs
+        if (elapsed < 0L) return 0L
+        return (cooldownMs - elapsed).coerceAtLeast(0L)
+    }
+
+    fun getDeepCleanCountLast24h(deviceKey: String? = null): Int {
+        synchronized(historyLock) {
+            val cutoff = System.currentTimeMillis() - ONE_DAY_MS
+            val key = if (!deviceKey.isNullOrBlank()) {
+                deepCleanTimestampsKey(deviceKey)
+            } else {
+                KEY_DEEP_CLEAN_TIMESTAMPS
+            }
+            return readLongList(key).count { it >= cutoff }
+        }
+    }
+
+    fun recordMaintenance(record: MaintenanceRecord, @Suppress("UNUSED_PARAMETER") isDeepClean: Boolean = false) {
         synchronized(historyLock) {
             val existing = getMaintenanceHistory().toMutableList()
             existing.add(0, record)
@@ -122,22 +175,11 @@ class PrintMePreferences(context: Context) {
                         put("actionTitle", item.actionTitle)
                         put("protocolUsed", item.protocolUsed)
                         put("success", item.success)
+                        put("verified", item.verified)
                     },
                 )
             }
-            val editor = prefs.edit().putString(KEY_MAINTENANCE_HISTORY, arr.toString())
-            if (isDeepClean && record.success) {
-                val cutoff = System.currentTimeMillis() - ONE_DAY_MS
-                val timestamps = readLongList(KEY_DEEP_CLEAN_TIMESTAMPS)
-                    .filter { it >= cutoff }
-                    .toMutableList()
-                timestamps.add(record.timestampMs)
-                val tsArr = JSONArray()
-                timestamps.forEach { tsArr.put(it) }
-                editor.putLong(KEY_LAST_DEEP_CLEAN_MS, record.timestampMs)
-                editor.putString(KEY_DEEP_CLEAN_TIMESTAMPS, tsArr.toString())
-            }
-            editor.apply()
+            prefs.edit().putString(KEY_MAINTENANCE_HISTORY, arr.toString()).apply()
         }
     }
 
@@ -157,6 +199,7 @@ class PrintMePreferences(context: Context) {
                             actionTitle = obj.optString("actionTitle", ""),
                             protocolUsed = obj.optString("protocolUsed", ""),
                             success = obj.optBoolean("success", false),
+                            verified = obj.optBoolean("verified", true),
                         ),
                     )
                 }
@@ -226,6 +269,12 @@ class PrintMePreferences(context: Context) {
             emptyList()
         }
     }
+
+    private fun lastDeepCleanKey(deviceKey: String): String =
+        "${KEY_LAST_DEEP_CLEAN_MS}_$deviceKey"
+
+    private fun deepCleanTimestampsKey(deviceKey: String): String =
+        "${KEY_DEEP_CLEAN_TIMESTAMPS}_$deviceKey"
 
     companion object {
         private const val MAX_HISTORY_ITEMS = 25

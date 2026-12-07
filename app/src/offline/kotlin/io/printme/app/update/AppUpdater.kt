@@ -8,7 +8,7 @@ import android.content.Context
  * Users on the offline APK can use Obtainium or F-Droid for updates.
  */
 object AppUpdater {
-    const val isSupported: Boolean = false
+    val isSupported: Boolean = io.printme.app.BuildConfig.SELF_UPDATE_ENABLED
 
     suspend fun checkLatestRelease(ownerRepo: String, currentVersion: String): UpdateCheckResult =
         UpdateCheckResult.Error("เวอร์ชัน Offline ไม่ขอสิทธิ์อินเทอร์เน็ต — ใช้ Obtainium เพื่ออัปเดตอัตโนมัติ")

@@ -4,8 +4,13 @@ package io.printme.app
 import io.printme.app.prefs.MaintenanceRecord
 import io.printme.app.prefs.PrintHistoryRecord
 import io.printme.app.service.ActivePrintJobState
+import io.printme.app.service.PersistedJobRecord
 import io.printme.app.service.QueuedJobSummary
+import io.printme.app.service.SpoolException
+import io.printme.app.update.AppUpdater
 import io.printme.app.update.ReleaseInfo
+import io.printme.app.usb.MaintenanceExecutionResult
+import io.printme.app.usb.PrinterTargetIdentity
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.MaintenanceAction
@@ -17,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class AppPrintOptionsTest {
 
@@ -63,6 +69,10 @@ class AppPrintOptionsTest {
         )
         assertEquals("clean_deep", maint.actionId)
         assertTrue(maint.success)
+        assertTrue(maint.verified)
+
+        val unverifiedMaint = maint.copy(verified = false)
+        assertFalse(unverifiedMaint.verified)
 
         val print = PrintHistoryRecord(
             timestampMs = 1700000100000L,
@@ -93,17 +103,105 @@ class AppPrintOptionsTest {
         assertNull(jobState.latestStatus)
 
         val rel = ReleaseInfo(
-            tagName = "v0.2.0",
-            title = "PrintMe 0.2.0",
-            notes = "Phase 2",
-            apkUrl = "https://example.com/app.apk",
-            apkName = "print-me-0.2.0-github-release.apk",
+            tagName = "v0.2.1",
+            title = "PrintMe 0.2.1",
+            notes = "Audit Hardening",
+            apkUrl = "https://example.com/print-me-v0.2.1-github.apk",
+            apkName = "print-me-v0.2.1-github.apk",
             sha256Url = "https://example.com/SHA256SUMS.txt",
-            htmlUrl = "https://example.com/releases/v0.2.0",
+            htmlUrl = "https://example.com/releases/v0.2.1",
             apkSizeBytes = 12_345_678L,
             publishedAt = "2026-12-06T12:00:00Z",
         )
         assertEquals(12_345_678L, rel.apkSizeBytes)
         assertEquals("2026-12-06T12:00:00Z", rel.publishedAt)
+    }
+
+    @Test
+    fun targetIdentityPersistenceAndExecutionModelsHoldExpectedFields() {
+        val target = PrinterTargetIdentity(
+            vendorId = 0x04A9,
+            productId = 0x183A,
+            serial = "ABC12345",
+            lastDeviceName = "/dev/bus/usb/001/002",
+        )
+        assertEquals(0x04A9, target.vendorId)
+        assertEquals(0x183A, target.productId)
+        assertEquals("ABC12345", target.serial)
+        assertEquals("/dev/bus/usb/001/002", target.lastDeviceName)
+
+        val persisted = PersistedJobRecord(
+            jobId = "job-99",
+            jobKind = "print",
+            target = target,
+            profileId = CanonModelProfile.G2000_G2010.id,
+            sourceType = "pdf",
+            sourceUri = "file:///data/user/0/io.printme.app/no_backup/spool/pdf_1.pdf",
+            sourceName = "doc.pdf",
+        )
+        assertEquals("job-99", persisted.jobId)
+        assertEquals(target, persisted.target)
+
+        val execResult = MaintenanceExecutionResult(lastStatus = null, verifiedByPrinter = false)
+        assertNull(execResult.lastStatus)
+        assertFalse(execResult.verifiedByPrinter)
+
+        val spoolEx: IOException = SpoolException("spool failed")
+        assertEquals("spool failed", spoolEx.message)
+    }
+
+    @Test
+    fun updaterFlavorSupportAndStrictGithubAssetSelection() {
+        assertEquals(BuildConfig.SELF_UPDATE_ENABLED, AppUpdater.isSupported)
+
+        val strictRegex = Regex(
+            "^print-me-v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.]+)?-github\\.apk$",
+            RegexOption.IGNORE_CASE,
+        )
+        fun isStrictGithubReleaseAsset(name: String): Boolean {
+            val trimmed = name.trim()
+            if (!strictRegex.matches(trimmed)) return false
+            val lower = trimmed.lowercase()
+            return !lower.contains("-debug") &&
+                !lower.contains("-unsigned") &&
+                !lower.contains("-offline")
+        }
+
+        val validAssets = listOf(
+            "print-me-v0.2.1-github.apk",
+            "print-me-v1.0.0-rc.1-github.apk",
+            "Print-Me-v0.2.1-github.apk",
+        )
+        val invalidAssets = listOf(
+            "print-me-v0.2.1-github-debug.apk",
+            "print-me-v0.2.1-github-unsigned.apk",
+            "print-me-v0.2.1-offline.apk",
+            "print-me-v0.2.1-debug-github.apk",
+            "print-me-v0.2.1-unsigned-github.apk",
+            "print-me-v0.2.1-offline-github.apk",
+            "app-github-release.apk",
+            "print-me-0.2.1-github.apk",
+            "print-me-v0.2.1-github.apk.sha256",
+        )
+
+        for (name in validAssets) {
+            assertTrue("Expected valid GitHub release APK name: $name", isStrictGithubReleaseAsset(name))
+        }
+        for (name in invalidAssets) {
+            assertFalse("Expected rejected APK name: $name", isStrictGithubReleaseAsset(name))
+        }
+
+        if (AppUpdater.isSupported) {
+            val method = AppUpdater::class.java.getMethod("isEligibleGithubReleaseApkName", String::class.java)
+            val regexField = AppUpdater::class.java.getMethod("getGITHUB_APK_ASSET_REGEX")
+            val actualRegex = regexField.invoke(AppUpdater) as Regex
+            assertEquals(strictRegex.pattern, actualRegex.pattern)
+            for (name in validAssets) {
+                assertTrue("AppUpdater rejected valid asset: $name", method.invoke(AppUpdater, name) as Boolean)
+            }
+            for (name in invalidAssets) {
+                assertFalse("AppUpdater accepted invalid asset: $name", method.invoke(AppUpdater, name) as Boolean)
+            }
+        }
     }
 }
