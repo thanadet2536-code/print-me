@@ -52,6 +52,7 @@ sealed interface PrintSource {
 data class PreviewResult(
     val bitmap: Bitmap,
     val totalPages: Int,
+    val rawPageCount: Int = totalPages,
 )
 
 object DocumentPrintPipeline {
@@ -105,6 +106,7 @@ object DocumentPrintPipeline {
         )
 
         var totalPages = 1
+        var rawPageCount = 1
         when (source) {
             is PrintSource.TestPage -> {
                 val row = IntArray(outW)
@@ -117,14 +119,23 @@ object DocumentPrintPipeline {
                 openSeekablePdf(context, source.uri) { pfd ->
                     PdfRenderer(pfd).use { renderer ->
                         val rawCount = renderer.pageCount
+                        rawPageCount = rawCount.coerceAtLeast(1)
+                        val selectedPages = try {
+                            PageRangeParser.parse(options.pageRange, rawCount)
+                                .ifEmpty { (0 until rawCount).toList() }
+                        } catch (_: IllegalArgumentException) {
+                            (0 until rawCount).toList()
+                        }
                         val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && rawCount > 1
                         if (useTwoUp) {
-                            totalPages = (rawCount + 1) / 2
+                            val sheets = selectedPages.chunked(2)
+                            totalPages = sheets.size.coerceAtLeast(1)
                             val safeSheet = pageIndex.coerceIn(0, max(0, totalPages - 1))
-                            val firstIdx = safeSheet * 2
-                            val secondIdx = firstIdx + 1
+                            val sheet = sheets.getOrNull(safeSheet)
+                            val firstIdx = sheet?.getOrNull(0)
+                            val secondIdx = sheet?.getOrNull(1)
                             val (topRect, bottomRect) = splitTwoUpRects(targetRect)
-                            if (firstIdx < rawCount) {
+                            if (firstIdx != null && firstIdx < rawCount) {
                                 renderer.openPage(firstIdx).use { page ->
                                     renderPdfPageToBitmap(
                                         page = page,
@@ -137,7 +148,7 @@ object DocumentPrintPipeline {
                                     )
                                 }
                             }
-                            if (secondIdx < rawCount) {
+                            if (secondIdx != null && secondIdx < rawCount) {
                                 renderer.openPage(secondIdx).use { page ->
                                     renderPdfPageToBitmap(
                                         page = page,
@@ -151,10 +162,11 @@ object DocumentPrintPipeline {
                                 }
                             }
                         } else {
-                            totalPages = rawCount
+                            totalPages = selectedPages.size.coerceAtLeast(1)
                             val safeIdx = pageIndex.coerceIn(0, max(0, totalPages - 1))
-                            if (totalPages > 0) {
-                                renderer.openPage(safeIdx).use { page ->
+                            val targetPage = selectedPages.getOrNull(safeIdx)
+                            if (targetPage != null && targetPage < rawCount) {
+                                renderer.openPage(targetPage).use { page ->
                                     renderPdfPageToBitmap(
                                         page = page,
                                         destBmp = previewBmp,
@@ -236,7 +248,7 @@ object DocumentPrintPipeline {
             }
         }
 
-        return PreviewResult(previewBmp, totalPages)
+        return PreviewResult(previewBmp, totalPages, rawPageCount = rawPageCount)
     }
 
     /**

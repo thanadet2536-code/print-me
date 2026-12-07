@@ -23,6 +23,11 @@ enum class PrintMode(
 enum class ScaleMode(val id: String, val displayName: String) {
     FIT("fit", "พอดีหน้า (ไม่ตัดขอบ)"),
     FILL("fill", "เต็มพื้นที่พิมพ์"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): ScaleMode = entries.firstOrNull { it.id == id } ?: FIT
+    }
 }
 
 enum class LayoutMode(val id: String, val displayName: String) {
@@ -89,3 +94,122 @@ data class ContentBox(
     val width: Int,
     val height: Int,
 )
+
+sealed interface PageSelectionSummary {
+    data class Valid(
+        val selectedPages: List<Int>,
+        val selectedPageCount: Int,
+        val sheetsPerCopy: Int,
+        val copies: Int,
+        val totalSheets: Int,
+        val useTwoUp: Boolean,
+    ) : PageSelectionSummary
+
+    data class Invalid(
+        val errorMessage: String,
+    ) : PageSelectionSummary
+}
+
+object PrintJobCalculator {
+    fun evaluate(rawPageCount: Int, isPdf: Boolean, options: PrintOptions): PageSelectionSummary {
+        val safeRaw = rawPageCount.coerceAtLeast(1)
+        val copies = options.copies.coerceIn(1, 99)
+        if (!isPdf) {
+            return PageSelectionSummary.Valid(
+                selectedPages = listOf(0),
+                selectedPageCount = 1,
+                sheetsPerCopy = 1,
+                copies = copies,
+                totalSheets = copies,
+                useTwoUp = false,
+            )
+        }
+        val parsed = try {
+            PageRangeParser.parse(options.pageRange, safeRaw)
+        } catch (e: IllegalArgumentException) {
+            return PageSelectionSummary.Invalid(
+                e.message ?: "รูปแบบช่วงหน้าไม่ถูกต้อง (เช่น 1-3, 5)",
+            )
+        }
+        if (parsed.isEmpty()) {
+            return PageSelectionSummary.Invalid("ไม่พบหน้าที่อยู่ในช่วง 1–$safeRaw")
+        }
+        val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && safeRaw > 1
+        val sheetsPerCopy = if (useTwoUp) (parsed.size + 1) / 2 else parsed.size
+        val totalSheets = sheetsPerCopy * copies
+        return PageSelectionSummary.Valid(
+            selectedPages = parsed,
+            selectedPageCount = parsed.size,
+            sheetsPerCopy = sheetsPerCopy,
+            copies = copies,
+            totalSheets = totalSheets,
+            useTwoUp = useTwoUp,
+        )
+    }
+
+    fun oneLineSummary(options: PrintOptions, isPdf: Boolean): String {
+        val parts = mutableListOf<String>()
+        parts += when (options.paperSize) {
+            PaperSize.A4 -> "A4"
+            PaperSize.LETTER -> "Letter"
+            PaperSize.PHOTO_4X6 -> "4×6\""
+        }
+        parts += if (options.printMode.isColor) "สี" else "ขาวดำ"
+        parts += "${options.printMode.dpi}dpi"
+        parts += "${options.copies.coerceIn(1, 99)} ชุด"
+        if (isPdf) {
+            if (options.layoutMode == LayoutMode.TWO_UP) {
+                parts += "2 หน้า/แผ่น"
+            }
+            val tr = options.pageRange.trim()
+            parts += if (tr.isEmpty() || tr.equals("all", ignoreCase = true) || tr == "ทั้งหมด") {
+                "ทุกหน้า"
+            } else {
+                "หน้า $tr"
+            }
+        } else if (options.scaleMode == ScaleMode.FILL) {
+            parts += "เต็มแผ่น"
+        }
+        if (options.quietMode) {
+            parts += "พิมพ์เงียบ"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    fun printButtonLabel(
+        summary: PageSelectionSummary,
+        isPdf: Boolean,
+        isRunningOtherJob: Boolean = false,
+    ): String {
+        return when (summary) {
+            is PageSelectionSummary.Invalid -> "ช่วงหน้าไม่ถูกต้อง — แตะแก้ไข"
+            is PageSelectionSummary.Valid -> {
+                val prefix = if (isRunningOtherJob) "เพิ่มเข้าคิว" else "พิมพ์เลย"
+                when {
+                    !isPdf -> if (summary.copies > 1) {
+                        "$prefix • ${summary.totalSheets} แผ่น (${summary.copies} ชุด)"
+                    } else {
+                        "$prefix • 1 แผ่น"
+                    }
+                    summary.useTwoUp -> if (summary.copies > 1) {
+                        "$prefix • ${summary.totalSheets} แผ่น (${summary.sheetsPerCopy} แผ่น × ${summary.copies} ชุด)"
+                    } else {
+                        "$prefix • ${summary.sheetsPerCopy} แผ่น (${summary.selectedPageCount} หน้า)"
+                    }
+                    else -> if (summary.copies > 1) {
+                        "$prefix • ${summary.totalSheets} แผ่น (${summary.selectedPageCount} หน้า × ${summary.copies} ชุด)"
+                    } else {
+                        "$prefix • ${summary.selectedPageCount} หน้า"
+                    }
+                }
+            }
+        }
+    }
+
+    fun resolvePrintMode(isColor: Boolean, dpi: Int): PrintMode = when {
+        isColor && dpi >= 600 -> PrintMode.STANDARD_600_COLOR
+        isColor -> PrintMode.FAST_300_COLOR
+        dpi >= 600 -> PrintMode.STANDARD_600_MONO
+        else -> PrintMode.FAST_300_MONO
+    }
+}

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.printme.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,10 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,11 +64,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.printme.app.prefs.MaintenanceRecord
 import io.printme.app.service.ActivePrintJobState
+import io.printme.app.ui.theme.PrintMeStatusColors
 import io.printme.app.usb.ConnectedPrinterUi
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
@@ -79,6 +85,7 @@ import java.util.Locale
 @Composable
 fun MaintenanceScreen(
     printers: List<ConnectedPrinterUi>,
+    activePrinter: ConnectedPrinterUi? = printers.firstOrNull(),
     jobState: ActivePrintJobState,
     selectedProtocol: MaintenanceProtocol,
     quietModeEnabled: Boolean,
@@ -87,13 +94,13 @@ fun MaintenanceScreen(
     maintenanceHistory: List<MaintenanceRecord>,
     onBack: () -> Unit,
     onRefreshUsb: () -> Unit,
+    onOpenPrinterSelector: () -> Unit = {},
     onSelectProtocol: (ConnectedPrinterUi, MaintenanceProtocol) -> Unit,
     onRunMaintenance: (ConnectedPrinterUi, MaintenanceAction, InkGroup) -> Unit,
     onCancelJob: (String?) -> Unit,
     onClearQueue: () -> Unit,
     onDismissBanner: () -> Unit,
 ) {
-    val activePrinter = printers.firstOrNull()
     val isNcceUnsupported = activePrinter != null && CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
     val canSendUsb = activePrinter != null && !isNcceUnsupported
     var selectedInkGroup by remember { mutableStateOf(InkGroup.ALL) }
@@ -101,6 +108,13 @@ fun MaintenanceScreen(
     var guideExpanded by remember { mutableStateOf(activePrinter == null) }
     var fallbackGuideProfile by remember { mutableStateOf(CanonModelProfile.G2000_G2010) }
     var fallbackGuideModelHint by remember { mutableStateOf("G2010") }
+
+    val statusDotColor = when {
+        activePrinter == null -> PrintMeStatusColors.ErrorRed
+        isNcceUnsupported || jobState.latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
+        !activePrinter.hasPermission -> PrintMeStatusColors.WarningAmber
+        else -> PrintMeStatusColors.ReadyGreen
+    }
 
     val resolvedProtocol = if (activePrinter != null) {
         CanonMaintenance.resolveProtocol(
@@ -142,14 +156,28 @@ fun MaintenanceScreen(
                 title = {
                     Column {
                         Text("ศูนย์บำรุงรักษาเครื่องพิมพ์", fontWeight = FontWeight.Bold)
-                        Text(
-                            activePrinter?.let { "${it.detected.modelName} (${it.effectiveProfile.displayName})" }
-                                ?: "ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ USB",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (canSendUsb) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenPrinterSelector)
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StatusDot(color = statusDotColor, sizeDp = 8)
+                            Text(
+                                activePrinter?.let { "${it.detected.modelName} (${it.effectiveProfile.displayName})" }
+                                    ?: "ไม่ได้เชื่อมต่อเครื่องพิมพ์ • แตะเพื่อเชื่อมต่อ",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (canSendUsb && activePrinter?.hasPermission == true) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    statusDotColor
+                                },
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -199,10 +227,15 @@ fun MaintenanceScreen(
                             "หากเครื่องพิมพ์ค้างหรือเชื่อมต่อ USB ไม่ได้ สามารถเปิดดู 'คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ' ด้านล่างได้ทันที",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        OutlinedButton(onClick = onRefreshUsb) {
-                            Icon(Icons.Default.Refresh, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("ค้นหาเครื่องพิมพ์ USB")
+                        Button(
+                            onClick = onOpenPrinterSelector,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Default.Usb, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("เชื่อมต่อเครื่องพิมพ์")
                         }
                     }
                 }
@@ -225,7 +258,7 @@ fun MaintenanceScreen(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ (ยังไม่รองรับคำสั่ง USB ใน v0.2.1)",
+                                "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ (ยังไม่รองรับคำสั่ง USB ในเวอร์ชันนี้)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
@@ -388,6 +421,7 @@ fun MaintenanceScreen(
                 buttonLabel = "พิมพ์ลายเช็กหัวพิมพ์",
                 icon = Icons.Default.Print,
                 enabled = canSendUsb && nozzleSupported,
+                prominent = true,
                 unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.NOZZLE_CHECK, resolvedProtocol),
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.NOZZLE_CHECK, InkGroup.ALL) }
@@ -402,6 +436,7 @@ fun MaintenanceScreen(
                 buttonLabel = "ล้างหัวพิมพ์ปกติ (~65 วิ)",
                 icon = Icons.Default.CleaningServices,
                 enabled = canSendUsb && cleanRegularSupported,
+                prominent = true,
                 unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol),
                 onClick = {
                     activePrinter?.let { onRunMaintenance(it, MaintenanceAction.CLEAN_REGULAR, selectedInkGroup) }
@@ -423,6 +458,7 @@ fun MaintenanceScreen(
                 buttonLabel = deepCleanButtonLabel,
                 icon = Icons.Default.WaterDrop,
                 enabled = canSendUsb && deepCleanSupported && deepCleanRestRemainingSec <= 0L,
+                prominent = true,
                 isWarning = true,
                 unsupportedReason = CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.CLEAN_DEEP, resolvedProtocol),
                 onClick = { showDeepCleanConfirm = true },
@@ -524,7 +560,9 @@ fun MaintenanceScreen(
                                 activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_ON, InkGroup.ALL) }
                             },
                             enabled = canSendUsb && quietOnSupported,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                         ) {
                             Text("เปิดพิมพ์เงียบ")
                         }
@@ -533,7 +571,9 @@ fun MaintenanceScreen(
                                 activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_OFF, InkGroup.ALL) }
                             },
                             enabled = canSendUsb && quietOffSupported,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                         ) {
                             Text("ปิดพิมพ์เงียบ")
                         }
@@ -672,7 +712,6 @@ fun MaintenanceScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveTelemetryCard(
     canSendUsb: Boolean,
@@ -686,25 +725,11 @@ private fun LiveTelemetryCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "สถานะเครื่องพิมพ์ & ระดับหมึกสด",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Button(
-                    onClick = onRefreshStatus,
-                    enabled = canSendUsb,
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("อ่านสถานะ / ระดับหมึกสด")
-                }
-            }
+            Text(
+                "สถานะเครื่องพิมพ์ & ระดับหมึกสด",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
 
             if (status == null) {
                 Text(
@@ -768,40 +793,29 @@ private fun LiveTelemetryCard(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        status.inkStatuses.forEach { (channel, level) ->
-                            val isLow = level.contains("หมด") || level.contains("ใกล้หมด") || level == "0%"
-                            Surface(
-                                color = if (isLow) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Text(
-                                    "$channel: $level",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isLow) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
+                    InkLevelBars(
+                        inkStatuses = status.inkStatuses,
+                        compact = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Text(
                         "หมายเหตุ MegaTank (G1000/G2000/G2010): เครื่องวัดจากตัวนับหยดหมึกซอฟต์แวร์ กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            Button(
+                onClick = onRefreshStatus,
+                enabled = canSendUsb,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("อ่านสถานะ / ระดับหมึกสด")
             }
         }
     }
@@ -814,24 +828,45 @@ private fun MaintenanceActionCard(
     buttonLabel: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     enabled: Boolean,
+    prominent: Boolean = false,
     isWarning: Boolean = false,
     unsupportedReason: String? = null,
     onClick: () -> Unit,
 ) {
+    val badgeBg = when {
+        isWarning -> MaterialTheme.colorScheme.errorContainer
+        prominent -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val iconTint = when {
+        isWarning -> MaterialTheme.colorScheme.error
+        prominent -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(if (prominent) 44.dp else 36.dp)
+                        .clip(CircleShape)
+                        .background(badgeBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(if (prominent) 24.dp else 20.dp),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
@@ -870,7 +905,19 @@ private fun MaintenanceActionCard(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(buttonLabel)
+                }
+            } else if (prominent) {
+                Button(
+                    onClick = onClick,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(buttonLabel)
                 }
@@ -878,7 +925,9 @@ private fun MaintenanceActionCard(
                 OutlinedButton(
                     onClick = onClick,
                     enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Text(buttonLabel)
                 }

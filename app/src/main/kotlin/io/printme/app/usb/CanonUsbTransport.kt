@@ -174,6 +174,13 @@ class CanonUsbTransport private constructor(
         conn.bulkTransfer(epOut, bytes, bytes.size, 2000)
     }
 
+    fun queryStatusOnce(timeoutMs: Long = 1200L): CanonPrinterStatus? {
+        if (epIn == null) return null
+        requestStatus()
+        awaitSync("QuickProbe", timeoutMs)
+        return lastStatus
+    }
+
     /**
      * Waits briefly for an IVEC XML acknowledgement after StartJob / ModeShift / EndJob.
      * Returns immediately if the printer replies; falls through gracefully after timeout
@@ -678,6 +685,33 @@ class CanonUsbTransport private constructor(
                 UsbSessionLock.putCachedInfo(key, detected)
             }
             return detected to ifaces
+        }
+
+        fun probeQuickStatus(
+            context: Context,
+            device: UsbDevice,
+            timeoutMs: Long = 1200L,
+        ): CanonPrinterStatus? {
+            if (!usbManager(context).hasPermission(device) || UsbSessionLock.isBusy) {
+                return null
+            }
+            val acquired = try {
+                UsbSessionLock.lock.tryLock(250, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                return null
+            }
+            if (!acquired) return null
+            return try {
+                if (UsbSessionLock.isBusy) {
+                    null
+                } else {
+                    open(context, device).use { it.queryStatusOnce(timeoutMs) }
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                UsbSessionLock.lock.unlock()
+            }
         }
 
         fun resolveTargetDevice(context: Context, target: PrinterTargetIdentity): UsbDevice? {

@@ -1,12 +1,12 @@
-# PrintMe (`print-me`) — Phase 2 Architecture & Audit (`v0.2.1`)
+# PrintMe (`print-me`) — Phase 2 Architecture, Audit & UX/UI Redesign (`v0.2.2`)
 
-เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และการปรับปรุงด้านความปลอดภัย/ความเสถียร (**Audit Hardening — `v0.2.1`**) โดยยึดตามพฤติกรรมที่มีจริงในโค้ดเท่านั้น ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่และวางแผน Phase 3 ได้อย่างตรงจุด
+เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และการปรับปรุงด้านความปลอดภัย/ความเสถียร/UX-UI (**Audit Hardening & UX/UI Redesign — `v0.2.2`**) โดยยึดตามพฤติกรรมที่มีจริงในโค้ดเท่านั้น ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่และวางแผน Phase 3 ได้อย่างตรงจุด
 
 ---
 
-## 1. End-to-End GitHub Releases Self-Update (`v0.2.1`)
+## 1. End-to-End GitHub Releases Self-Update (ตั้งแต่ `v0.2.1` — Active ใน `v0.2.2`)
 
-แยก build flavor ชัดเจนตั้งแต่ compile time (`versionCode = 3`, `versionName = "0.2.1"`):
+แยก build flavor ชัดเจนตั้งแต่ compile time (`versionCode = 4`, `versionName = "0.2.2"`):
 
 - **`github` flavor (`io.printme.app.github`)**:
   - `SELF_UPDATE_ENABLED = true`, `DEFAULT_GITHUB_REPO = "thanadet2536-code/print-me"`
@@ -28,7 +28,7 @@
 
 ---
 
-## 2. Dual-Generation Canon USB Maintenance Engine & NCCe Safety Gate (`v0.2.1`)
+## 2. Dual-Generation Canon USB Maintenance Engine & NCCe Safety Gate (`v0.2.2`)
 
 ### การแยกแยะรุ่น `IVEC_XML`, `BJL_CLASSIC` และ `NCCe`
 - **`IVEC_MODEL_REGEX` (แก้ไขแล้วใน `v0.2.1`):** ใช้ `G[1234][01245]10|E31\d\d|TS31\d\d` เพื่อจับเฉพาะรุ่น IVEC/BJRaster3 (`G2010`, `G1010`, `G3010`, `G4010`, `E3100`, `TS3100`) โดย **ไม่เผลอจับ** รุ่น 3rd-gen `NCCe` (`G2020`, `G3020`, `TS3400`) มาเป็น `IVEC_XML`
@@ -61,7 +61,7 @@
 
 ---
 
-## 3. Screen-Off & Background Printing Architecture (`v0.2.1` Verified in Code)
+## 3. Screen-Off & Background Printing Architecture (`v0.2.2` Verified in Code)
 
 1. **`PARTIAL_WAKE_LOCK` ต่ออายุรายชิ้นงาน/รายหน้า (`PrintMe::UsbJobWakeLock` / `PrintMe::SystemPrintServiceWakeLock`):**
    - ประกาศ `WAKE_LOCK` และ `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (`tools:ignore="BatteryLife"`) ใน `app/src/main/AndroidManifest.xml`
@@ -93,7 +93,29 @@
 
 ---
 
-## 5. สิ่งที่ยังต้องทดสอบบนเครื่องพิมพ์และมือถือจริง
+## 5. UX/UI Redesign & Audit Hardening (`v0.2.2`)
+
+1. **Fixed Brand Theme, Thai Readability & Shape System (`PrintMeTheme.kt`):**
+   - ใช้สีหลักแบรนด์ **`#0B4F8C`** แบบตายตัวทั้ง Light/Dark scheme และ **ปิด Material You Dynamic Color** เพื่อไม่ให้สีวอลเปเปอร์ผู้ใช้กลืนอัตลักษณ์แอปหรือทำลายความคอนทราสต์ของสีสถานะ (Error/Warning/Ink)
+   - ปรับ Typography scale สำหรับภาษาไทยให้มีขนาดข้อความหลัก **`>= 16sp`** และกำหนดรูปทรงมุมโค้ง **`16dp`** (`Shapes.medium = RoundedCornerShape(16.dp)`) สำหรับการ์ดและองค์ประกอบหลัก
+2. **4-Tile Home Screen, Top Printer/Ink Card & Non-Invasive `GET_STATUS` Quick Probe:**
+   - จัดระเบียบหน้าแรกเป็น **Top Printer/Ink Status Card** + **4-Tile Quick Actions** (**ไฟล์ PDF**, **รูปภาพ**, **ถ่ายเอกสารบัตรประชาชน**, **พิมพ์หน้าทดสอบ**)
+   - การ์ดเครื่องพิมพ์ด้านบนแสดงสถานะเครื่องที่เลือกพร้อม `InkLevelBars` และทางลัดไปยัง `PrinterSelectorScreen`
+   - ใช้ **Non-Invasive `GET_STATUS` Quick Probe** ที่ล็อกด้วย **`UsbSessionLock`** ก่อนส่งคำสั่ง `IvecCommands.GET_STATUS` และอ่านผลจาก Bulk-IN (ข้ามการ probe ทันทีเมื่อมีงานพิมพ์หรือบำรุงรักษากำลังถือ USB session lock อยู่ และไม่ส่ง `softReset()`)
+3. **`PrinterSelectorScreen` (USB OTG + Phase 3 Wi-Fi Placeholder):**
+   - รองรับการสลับและเลือกเครื่องพิมพ์ USB OTG ที่ต่ออยู่จริง พร้อมบันทึก `selectedPrinterKey` ลง `PrintMePreferences`
+   - แสดงส่วน **Wi-Fi (Phase 3 Placeholder)** เพื่อวางโครงสร้าง UX ล่วงหน้าสำหรับ IPP Everywhere / AirPrint โดย **ไม่เพิ่มสิทธิ์เครือข่ายใดๆ** (`INTERNET`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES`) ใน `app/src/main/AndroidManifest.xml` เพื่อรักษาความสะอาดของ `offline` flavor
+4. **Full-Screen `PreviewScreen`, Single `ModalBottomSheet` & `PrintJobCalculator`:**
+   - พรีวิวหน้ากระดาษแบบเต็มพื้นที่พร้อม **แถบสรุปการตั้งค่า 1 บรรทัด (1-line summary bar)** และเปิดการตั้งค่าทั้งหมดใน **`ModalBottomSheet` ชุดเดียว**
+   - **`PrintJobCalculator`:** คำนวณจำนวนหน้าที่เลือกจริง (`selectedPages`) และจำนวนแผ่นกระดาษจริงบนปุ่มพิมพ์ โดยคิดตาม `pageRange`, `LayoutMode.TWO_UP`, และ `copies` พร้อม **validate `pageRange`** แบบ real-time (`PageRangeParser`) เพื่อแสดง error และป้องกันการสั่งพิมพ์เมื่อช่วงหน้าไม่ถูกต้อง
+5. **Visual `InkLevelBars` (`CIR` `%` + `CTK` Status Tokens):**
+   - แสดงแถบสีระดับหมึกแยกช่องสี (`C`/`M`/`Y`/`K`/`BK`) จาก `CanonPrinterStatus.inkStatuses` ที่ `IvecStatusParser` ถอดรหัสไว้ โดยรองรับทั้งค่าเปอร์เซ็นต์จาก `CIR:` (`0–100%`) และ status tokens จาก `CTK:`/`CIR:` (`ปกติ`, `ใกล้หมด`, `หมด`, `ไม่ทราบระดับ (UK)`, `ไม่พบตลับ`)
+6. **Persisted User Preferences (`PrintMePreferences.kt`):**
+   - บันทึกและกู้คืนค่า `scaleMode` (`FIT`/`FILL`), `layoutMode` (`SINGLE`/`TWO_UP`), **per-printer `safeBottomMargin`** (แยกตาม `deviceKey` ของแต่ละเครื่องพิมพ์ เช่น รุ่นตระกูล G vs MP), และ `selectedPrinterKey` ข้ามการเปิดแอป
+
+---
+
+## 6. สิ่งที่ยังต้องทดสอบบนเครื่องพิมพ์และมือถือจริง
 
 1. **Golden USB Wire Captures (`usbmon` / Wireshark):** ตรวจสอบไบต์ของ BJRaster3, `IVEC_XML` (`cmdtocanonij3`), และ `BJL_CLASSIC` (`cmdtocanonij2`) เทียบกับไดรเวอร์ Canon จริงบน **MP287**, **G2000**, และ **G2010**
 2. **BJL `GET_STATUS` Response Behavior:** ยืนยันว่าเครื่องพิมพ์ตระกูล `BJL_CLASSIC` (`MP287`, `G2000`) ตอบกลับทาง Bulk-IN หรือไม่ (`verified = false` ในประวัติเมื่อเครื่องไม่ตอบกลับ) และทดสอบ `awaitPrinterIdleAfterJob` หลังจบหน้าสุดท้าย
@@ -103,7 +125,7 @@
 
 ---
 
-## 6. Phase 3 Roadmap (เรียงตามลำดับความสำคัญ)
+## 7. Phase 3 Roadmap (เรียงตามลำดับความสำคัญ)
 
 1. **Priority 1 — Wi-Fi IPP Everywhere + AirPrint + eSCL:**
    - ค้นหาเครื่องพิมพ์/สแกนเนอร์ผ่าน mDNS (`NsdManager`) และพิมพ์/สแกนผ่านเครือข่าย (IPP PDF/PWG Raster + eSCL) เพื่อให้พิมพ์กับ Canon รุ่นใหม่และเครื่อง Wi-Fi ได้โดยไม่ต้องใช้สาย USB OTG
@@ -118,3 +140,5 @@
 - Phase 1 commit `f9ae6db` pushed to `origin/main`.
 - Phase 2 (`v0.2.0`) verified and tagged.
 - Phase 2 Audit Hardening (`v0.2.1`) executed across 3 workers (`core-hardening`, `usb-queue-updater`, `ui-ci-docs`) hardening updater signature/`PackageInfo`/SHA-256 verification, `NCCe` blocking & `IVEC_XML` action gating, hard 10-min Deep Clean cooldown, atomic `noBackupFilesDir/spool` + `print_queue.json`, `resolveTargetDevice` + 90s/5m stall deadline, per-job cancel flags, and `ci.yml`/`release.yml` gates.
+- PR #2 (`feat/ux-ui-redesign`, commit `588bb32` merged to `main` via `2ccd138`) introduced initial brand theme, 1-line settings summary, sheet count preview, OTG step instructions, and `.kotlin/` gitignore.
+- `v0.2.2` UX/UI Redesign & Audit Hardening (`feat/ux-ui-v0.2.2`, `versionCode = 4`, `versionName = "0.2.2"`): fixed `#0B4F8C` brand theme (dynamic color disabled) + Thai `>=16sp` typography + `16dp` rounded shapes, 4-tile Home screen with top Printer/Ink card & `UsbSessionLock`-guarded non-invasive `GET_STATUS` quick probe, `PrinterSelectorScreen` (USB OTG + Phase 3 Wi-Fi placeholder with zero network permissions), full-screen `PreviewScreen` with 1-line summary bar + single `ModalBottomSheet` settings + `PrintJobCalculator` exact page/sheet counts & `pageRange` validation, visual `InkLevelBars` (`CIR` `%` + `CTK` status tokens), and persisted `scaleMode`/`layoutMode`/per-printer `safeBottomMargin`/`selectedPrinterKey`.
