@@ -514,7 +514,7 @@ class SamsungQpdlEncoderTest {
         enc.beginPage()
         val expectedRows = Array(128) { ByteArray(608) }
         val argbRow = IntArray(enc.printableWidthPx)
-        var pxRng = 0xCAFEBABE12345678L
+        var pxRng = 0x4AFEBABE12345678L
         for (y in 0 until 128) {
             for (x in argbRow.indices) {
                 pxRng = pxRng * 6364136223846793005L + 1442695040888963407L
