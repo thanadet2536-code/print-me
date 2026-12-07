@@ -166,7 +166,9 @@ class AppPrintOptionsTest {
 
     @Test
     fun printJobCalculatorAndInkTelemetryIntegrationForAppFlows() {
+        assertEquals(listOf(AppTab.PRINT, AppTab.MAINTENANCE, AppTab.SETTINGS), AppTab.entries)
         assertTrue(AppScreen.entries.contains(AppScreen.PRINTER_SELECT))
+        assertTrue(AppScreen.entries.contains(AppScreen.ID_CARD))
 
         // PDF 2-Up odd pages + custom range + multi-copy
         val opts = PrintOptions(

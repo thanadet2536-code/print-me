@@ -212,4 +212,36 @@ object PrintJobCalculator {
         dpi >= 600 -> PrintMode.STANDARD_600_MONO
         else -> PrintMode.FAST_300_MONO
     }
+
+    fun requiresPreviewBitmapRegen(prev: PrintOptions, next: PrintOptions): Boolean =
+        prev.paperSize != next.paperSize ||
+            prev.scaleMode != next.scaleMode ||
+            prev.rotationDegrees != next.rotationDegrees ||
+            prev.safeBottomMargin != next.safeBottomMargin ||
+            prev.layoutMode != next.layoutMode ||
+            prev.pageRange != next.pageRange
+
+    fun currentPageRangeSpec(rawPageCount: Int, previewPageIndex: Int, options: PrintOptions): String {
+        val safeRaw = rawPageCount.coerceAtLeast(1)
+        val selected = try {
+            PageRangeParser.parse(options.pageRange, safeRaw).ifEmpty { (0 until safeRaw).toList() }
+        } catch (_: IllegalArgumentException) {
+            (0 until safeRaw).toList()
+        }
+        if (options.layoutMode == LayoutMode.TWO_UP && safeRaw > 1) {
+            val sheets = selected.chunked(2)
+            val sheet = sheets[previewPageIndex.coerceIn(0, sheets.lastIndex)]
+            return if (sheet.size == 2) {
+                if (sheet[1] == sheet[0] + 1) {
+                    "${sheet[0] + 1}-${sheet[1] + 1}"
+                } else {
+                    "${sheet[0] + 1}, ${sheet[1] + 1}"
+                }
+            } else {
+                "${sheet[0] + 1}"
+            }
+        }
+        val page = selected[previewPageIndex.coerceIn(0, selected.lastIndex)]
+        return "${page + 1}"
+    }
 }

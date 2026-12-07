@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.printme.app.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,13 +35,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,12 +91,67 @@ fun IdCardScreen(
     val context = LocalContext.current
     var scalePercent by remember { mutableIntStateOf(100) }
     var highContrastMono by remember { mutableStateOf(false) }
+    var pendingFrontCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingBackCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var cameraErrorText by remember { mutableStateOf<String?>(null) }
 
-    val frontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onFrontUriChange(uri)
+    val frontGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            cameraErrorText = null
+            onFrontUriChange(uri)
+        }
     }
-    val backPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) onBackUriChange(uri)
+    val backGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            cameraErrorText = null
+            onBackUriChange(uri)
+        }
+    }
+    val frontCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) {
+            pendingFrontCameraUri?.let {
+                cameraErrorText = null
+                onFrontUriChange(it)
+            }
+        }
+        pendingFrontCameraUri = null
+    }
+    val backCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) {
+            pendingBackCameraUri?.let {
+                cameraErrorText = null
+                onBackUriChange(it)
+            }
+        }
+        pendingBackCameraUri = null
+    }
+
+    val launchFrontCamera: () -> Unit = {
+        try {
+            val uri = PrintMeCameraFileProvider.createTempCaptureUri(context, "id_front")
+            pendingFrontCameraUri = uri
+            frontCameraLauncher.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            pendingFrontCameraUri = null
+            cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
+        } catch (e: Exception) {
+            pendingFrontCameraUri = null
+            cameraErrorText = "เปิดกล้องไม่สำเร็จ: ${e.message ?: "กรุณาใช้ปุ่ม 'เลือกรูป'"}"
+        }
+    }
+
+    val launchBackCamera: () -> Unit = {
+        try {
+            val uri = PrintMeCameraFileProvider.createTempCaptureUri(context, "id_back")
+            pendingBackCameraUri = uri
+            backCameraLauncher.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            pendingBackCameraUri = null
+            cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
+        } catch (e: Exception) {
+            pendingBackCameraUri = null
+            cameraErrorText = "เปิดกล้องไม่สำเร็จ: ${e.message ?: "กรุณาใช้ปุ่ม 'เลือกรูป'"}"
+        }
     }
 
     Scaffold(
@@ -104,7 +166,7 @@ fun IdCardScreen(
                     Column {
                         Text("ถ่ายเอกสารบัตรประชาชน", fontWeight = FontWeight.Bold)
                         Text(
-                            "จัดหน้าบัตร หน้า-หลัง ลงกระดาษ A4 แผ่นเดียว",
+                            "จัดวางหน้า–หลังอัตโนมัติลง A4 พร้อมมุมตัด",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -120,20 +182,34 @@ fun IdCardScreen(
                         .navigationBarsPadding()
                         .padding(16.dp),
                 ) {
-                    Button(
-                        onClick = {
-                            frontUri?.let { f ->
-                                onOpenPreview(f, backUri, scalePercent, highContrastMono)
-                            }
-                        },
-                        enabled = frontUri != null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp),
-                    ) {
-                        Icon(Icons.Default.Badge, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("จัดหน้าและดูตัวอย่างก่อนพิมพ์ (A4)")
+                    if (frontUri == null) {
+                        FilledTonalButton(
+                            onClick = {
+                                frontGalleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp),
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("เลือกรูปด้านหน้าบัตรก่อน")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                onOpenPreview(frontUri, backUri, scalePercent, highContrastMono)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp),
+                        ) {
+                            Icon(Icons.Default.Badge, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("ดูตัวอย่างจัดหน้า A4")
+                        }
                     }
                 }
             }
@@ -144,28 +220,30 @@ fun IdCardScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+            if (cameraErrorText != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(
-                        Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        "ระบบจะจัดด้านหน้าไว้ครึ่งบนและด้านหลังไว้ครึ่งล่างของแผ่น A4 ตามสัดส่วนมาตรฐาน พร้อมเส้นมุมตัด (Crop Marks) อัตโนมัติ",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Text(
+                            cameraErrorText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { cameraErrorText = null }) {
+                            Text("ปิด")
+                        }
+                    }
                 }
             }
 
@@ -173,10 +251,14 @@ fun IdCardScreen(
             IdCardSlotCard(
                 context = context,
                 title = "ด้านหน้าบัตร (จำเป็น)",
-                emptyHint = "ยังไม่ได้เลือกรูปด้านหน้าบัตร",
+                emptyHint = "ถ่ายรูปหรือเลือกรูปด้านหน้าบัตร",
                 uri = frontUri,
-                buttonLabel = if (frontUri == null) "เลือกรูปด้านหน้าบัตร" else "เปลี่ยนรูปด้านหน้า",
-                onPick = { frontPicker.launch(arrayOf("image/*")) },
+                onTakePhoto = launchFrontCamera,
+                onPickGallery = {
+                    frontGalleryPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
                 onClear = if (frontUri != null) ({ onFrontUriChange(null) }) else null,
             )
 
@@ -184,10 +266,14 @@ fun IdCardScreen(
             IdCardSlotCard(
                 context = context,
                 title = "ด้านหลังบัตร (ไม่บังคับ)",
-                emptyHint = "เว้นว่างได้หากต้องการพิมพ์เฉพาะด้านหน้า",
+                emptyHint = "เว้นว่างได้หากพิมพ์เฉพาะด้านหน้า",
                 uri = backUri,
-                buttonLabel = if (backUri == null) "เลือกรูปด้านหลังบัตร" else "เปลี่ยนรูปด้านหลัง",
-                onPick = { backPicker.launch(arrayOf("image/*")) },
+                onTakePhoto = launchBackCamera,
+                onPickGallery = {
+                    backGalleryPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
                 onClear = if (backUri != null) ({ onBackUriChange(null) }) else null,
             )
 
@@ -197,7 +283,7 @@ fun IdCardScreen(
                 FilterChip(
                     selected = scalePercent == 100,
                     onClick = { scalePercent = 100 },
-                    label = { Text("100% ขนาดบัตรจริง 85.6 × 54 มม.") },
+                    label = { Text("100% ขนาดจริง (85.6 × 54 มม.)") },
                 )
                 FilterChip(
                     selected = scalePercent == 120,
@@ -223,7 +309,7 @@ fun IdCardScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "แปลงเป็นภาพขาวดำและเพิ่มความคมชัดตัวอักษร ลดพื้นหลังเทาของภาพถ่ายจากมือถือ",
+                        "ปรับภาพถ่ายให้คมชัดและลดพื้นหลังเทาเหมือนถ่ายเอกสาร",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -243,8 +329,8 @@ private fun IdCardSlotCard(
     title: String,
     emptyHint: String,
     uri: Uri?,
-    buttonLabel: String,
-    onPick: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickGallery: () -> Unit,
     onClear: (() -> Unit)?,
 ) {
     var displayName by remember(uri) { mutableStateOf("") }
@@ -287,10 +373,10 @@ private fun IdCardSlotCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(150.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(136.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFFE9EDF2))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     val bmp = thumb
@@ -320,13 +406,30 @@ private fun IdCardSlotCard(
                 )
             }
 
-            OutlinedButton(
-                onClick = onPick,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Default.Image, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(buttonLabel)
+                FilledTonalButton(
+                    onClick = onTakePhoto,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp),
+                ) {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ถ่ายรูป")
+                }
+                OutlinedButton(
+                    onClick = onPickGallery,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp),
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("เลือกรูป")
+                }
             }
         }
     }

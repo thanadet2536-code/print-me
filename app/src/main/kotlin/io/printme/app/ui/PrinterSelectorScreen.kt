@@ -2,6 +2,7 @@
 package io.printme.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,12 +25,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,11 +48,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,7 +73,6 @@ import io.printme.app.usb.ConnectedPrinterUi
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.MaintenanceProtocol
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +92,7 @@ fun PrinterSelectorScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var diagPrinter by remember { mutableStateOf<ConnectedPrinterUi?>(null) }
+    var profileDialogPrinter by remember { mutableStateOf<ConnectedPrinterUi?>(null) }
 
     val activeKey = selectedPrinterKey?.takeIf { key -> printers.any { it.deviceKey == key } }
         ?: printers.firstOrNull()?.deviceKey
@@ -97,6 +104,18 @@ fun PrinterSelectorScreen(
             protocolOverride = protocolOverrides[target.deviceKey] ?: MaintenanceProtocol.AUTO,
             latestStatus = if (target.deviceKey == activeKey) jobState.latestStatus else null,
             onDismiss = { diagPrinter = null },
+        )
+    }
+
+    if (profileDialogPrinter != null) {
+        val target = profileDialogPrinter!!
+        ProfileOverrideDialog(
+            printer = target,
+            onSelectProfile = { profile ->
+                onSelectProfileOverride(target, profile)
+                profileDialogPrinter = null
+            },
+            onDismiss = { profileDialogPrinter = null },
         )
     }
 
@@ -113,7 +132,7 @@ fun PrinterSelectorScreen(
                 },
                 actions = {
                     IconButton(onClick = onRefreshUsb) {
-                        Icon(Icons.Default.Refresh, contentDescription = "รีเฟรช USB")
+                        Icon(Icons.Default.Refresh, contentDescription = "ค้นหาเครื่องพิมพ์")
                     }
                 },
             )
@@ -134,7 +153,7 @@ fun PrinterSelectorScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Wi-Fi (Phase 3)") },
+                    text = { Text("Wi-Fi (เร็วๆ นี้)") },
                     icon = { Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 )
             }
@@ -143,6 +162,7 @@ fun PrinterSelectorScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -160,7 +180,7 @@ fun PrinterSelectorScreen(
                                 onRefreshPrinterStatus = onRefreshPrinterStatus,
                                 onSelectPrinter = { onSelectPrinter(printer) },
                                 onRequestUsbPermission = { onRequestUsbPermission(printer) },
-                                onSelectProfileOverride = { onSelectProfileOverride(printer, it) },
+                                onOpenProfileDialog = { profileDialogPrinter = printer },
                                 onOpenDiagnostics = { diagPrinter = printer },
                             )
                         }
@@ -175,13 +195,81 @@ fun PrinterSelectorScreen(
 }
 
 @Composable
+private fun ProfileOverrideDialog(
+    printer: ConnectedPrinterUi,
+    onSelectProfile: (CanonModelProfile?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("เลือกโปรไฟล์รุ่นเครื่องพิมพ์") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "ค่าอัตโนมัติ: ${printer.detected.profile.displayName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectProfile(null) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = false,
+                        onClick = { onSelectProfile(null) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "อัตโนมัติ (แนะนำ)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                CanonModelProfile.entries.forEach { profile ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectProfile(profile) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = printer.effectiveProfile == profile,
+                            onClick = { onSelectProfile(profile) },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = profile.displayName,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("ปิด")
+            }
+        },
+    )
+}
+
+@Composable
 private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Compose icon illustration: Phone <-> USB <-> Printer
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(14.dp),
@@ -252,7 +340,7 @@ private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
             }
 
             Text(
-                "ยังไม่พบเครื่องพิมพ์ USB ที่เชื่อมต่อ",
+                "ยังไม่พบเครื่องพิมพ์ USB",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -322,10 +410,10 @@ private fun SelectablePrinterCard(
     onRefreshPrinterStatus: () -> Unit,
     onSelectPrinter: () -> Unit,
     onRequestUsbPermission: () -> Unit,
-    onSelectProfileOverride: (CanonModelProfile?) -> Unit,
+    onOpenProfileDialog: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
-    var profileMenuExpanded by remember { mutableStateOf(false) }
+    var overflowExpanded by remember { mutableStateOf(false) }
     val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(printer.detected)
     val latestStatus = if (isSelected) jobState.latestStatus else null
 
@@ -336,10 +424,10 @@ private fun SelectablePrinterCard(
     }
 
     val statusLabel = when {
-        isNcceUnsupported -> "ยังไม่รองรับในเวอร์ชันนี้ (NCCe)"
+        isNcceUnsupported -> "ยังไม่รองรับในเวอร์ชันนี้"
         !printer.hasPermission -> "รออนุญาต USB"
         latestStatus?.isError == true -> latestStatus.humanMessage
-        else -> "พร้อมพิมพ์"
+        else -> "เชื่อมต่อผ่าน USB • พร้อมพิมพ์"
     }
 
     OutlinedCard(
@@ -353,7 +441,7 @@ private fun SelectablePrinterCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -370,13 +458,7 @@ private fun SelectablePrinterCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = String.format(
-                            Locale.US,
-                            "USB 0x%04X:0x%04X • %s",
-                            printer.device.vendorId,
-                            printer.device.productId,
-                            statusLabel,
-                        ),
+                        text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = statusColor,
                     )
@@ -395,13 +477,36 @@ private fun SelectablePrinterCard(
                         )
                     }
                 }
+                Box {
+                    IconButton(onClick = { overflowExpanded = true }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "ตัวเลือกเพิ่มเติมของเครื่องพิมพ์",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                            text = { Text("เปลี่ยนโปรไฟล์รุ่น") },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenProfileDialog()
+                            },
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Build, contentDescription = null) },
+                            text = { Text("ข้อมูลตรวจเช็ก (Diagnostics)") },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenDiagnostics()
+                            },
+                        )
+                    }
+                }
             }
-
-            Text(
-                text = "โปรไฟล์ที่ใช้: ${printer.effectiveProfile.displayName} (${printer.detected.matchedBy})",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             if (isNcceUnsupported) {
                 Card(
@@ -409,7 +514,7 @@ private fun SelectablePrinterCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "ยังไม่รองรับในเวอร์ชันนี้: เครื่องพิมพ์ที่ใช้เฉพาะโปรโตคอล NCCe (เช่น G2020/G3020/TS3400) ถูกบล็อกการสั่งพิมพ์และคำสั่งบำรุงรักษาผ่าน USB ชั่วคราว จนกว่าจะรองรับ PWG-over-IVEC ใน Phase 3",
+                        text = "เครื่องพิมพ์ Canon รุ่นใหม่กลุ่มนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับในเวอร์ชันนี้ เพื่อป้องกันเครื่องพิมพ์รับคำสั่งผิดพลาด",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(10.dp),
@@ -446,7 +551,7 @@ private fun SelectablePrinterCard(
                                     .weight(1f)
                                     .padding(end = 8.dp),
                             )
-                            OutlinedButton(
+                            TextButton(
                                 onClick = onRefreshPrinterStatus,
                                 enabled = canProbe,
                             ) {
@@ -463,8 +568,8 @@ private fun SelectablePrinterCard(
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("อ่านสถานะหมึก")
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("อ่านหมึก")
                                 }
                             }
                         }
@@ -499,7 +604,7 @@ private fun SelectablePrinterCard(
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("กำลังใช้งาน ✓")
+                    Text("กำลังใช้งานเครื่องนี้ ✓")
                 }
             } else {
                 Button(
@@ -509,50 +614,6 @@ private fun SelectablePrinterCard(
                         .heightIn(min = 48.dp),
                 ) {
                     Text("เลือกใช้เครื่องนี้")
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { profileMenuExpanded = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("เปลี่ยนโปรไฟล์รุ่น", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    DropdownMenu(
-                        expanded = profileMenuExpanded,
-                        onDismissRequest = { profileMenuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("อัตโนมัติ (${printer.detected.profile.displayName})") },
-                            onClick = {
-                                profileMenuExpanded = false
-                                onSelectProfileOverride(null)
-                            },
-                        )
-                        CanonModelProfile.entries.forEach { profile ->
-                            DropdownMenuItem(
-                                text = { Text(profile.displayName) },
-                                onClick = {
-                                    profileMenuExpanded = false
-                                    onSelectProfileOverride(profile)
-                                },
-                            )
-                        }
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onOpenDiagnostics,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -586,12 +647,12 @@ private fun WifiPlaceholderCard(onOpenPrintSettings: () -> Unit) {
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "พิมพ์ผ่าน Wi-Fi (Phase 3)",
+                        "พิมพ์ผ่าน Wi-Fi (เร็วๆ นี้)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "อยู่ระหว่างพัฒนาสำหรับการรองรับ IPP Everywhere / AirPrint",
+                        "กำลังพัฒนาเพื่อรองรับเครื่องพิมพ์ไร้สายในเวอร์ชันถัดไป",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -599,8 +660,7 @@ private fun WifiPlaceholderCard(onOpenPrintSettings: () -> Unit) {
             }
 
             Text(
-                "ในเวอร์ชันนี้ PrintMe เน้นการพิมพ์ตรงผ่านสาย USB OTG และยังคงรุ่น Offline ให้มีสิทธิ์ระบบน้อยที่สุดโดยไม่ขอสิทธิ์เครือข่าย (ไม่มี INTERNET / ACCESS_WIFI_STATE) ใน AndroidManifest\n\n" +
-                    "ใน Phase 3 จะเพิ่มการรองรับเครื่องพิมพ์ไร้สาย IPP Everywhere / AirPrint และ Canon Wireless รวมถึงตัวเลือก PWG-over-IVEC สำหรับรุ่นใหม่อย่างปลอดภัย",
+                "ตอนนี้ PrintMe เน้นการพิมพ์ตรงผ่านสาย USB OTG ที่เสถียรและไม่ขอสิทธิ์เครือข่าย สำหรับเครื่องพิมพ์ Wi-Fi ในวงเดียวกัน คุณสามารถใช้ระบบพิมพ์มาตรฐานของ Android ได้จากปุ่มด้านล่าง",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

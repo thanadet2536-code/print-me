@@ -324,4 +324,47 @@ class PageRangeAndStatusAndVersionTest {
         assertEquals(InkChannelBarInfo("CL", "สีรวม (CL)", "ไม่ทราบระดับ (UK)", 0.50f, InkVisualLevel.UNKNOWN), tokenBars[4])
         assertEquals(InkChannelBarInfo("GY", "GY", "ค่าอื่นๆ", 0.50f, InkVisualLevel.UNKNOWN), tokenBars[5])
     }
+
+    @Test
+    fun printJobCalculatorPreviewRegenAndCurrentPageRangeSpec() {
+        val base = PrintOptions(
+            paperSize = PaperSize.A4,
+            printMode = PrintMode.STANDARD_600_COLOR,
+            copies = 1,
+            pageRange = "",
+            scaleMode = ScaleMode.FIT,
+            rotationDegrees = 0,
+            safeBottomMargin = true,
+            quietMode = false,
+            layoutMode = LayoutMode.SINGLE,
+        )
+
+        // Changing copies, quietMode, or color/DPI printMode should NOT re-render preview bitmap
+        assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(copies = 5)))
+        assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(quietMode = true)))
+        assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(printMode = PrintMode.FAST_300_MONO)))
+
+        // Changing geometry/layout/range MUST re-render preview bitmap
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(paperSize = PaperSize.LETTER)))
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(scaleMode = ScaleMode.FILL)))
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(rotationDegrees = 90)))
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(safeBottomMargin = false)))
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(layoutMode = LayoutMode.TWO_UP)))
+        assertTrue(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(pageRange = "1-2")))
+
+        // 1-Up currentPageRangeSpec
+        assertEquals("1", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 0, options = base))
+        assertEquals("3", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 2, options = base))
+        assertEquals("5", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 99, options = base))
+
+        // 2-Up contiguous sheets (5 pages -> sheets [1-2], [3-4], [5])
+        val twoUp = base.copy(layoutMode = LayoutMode.TWO_UP)
+        assertEquals("1-2", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 0, options = twoUp))
+        assertEquals("3-4", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 1, options = twoUp))
+        assertEquals("5", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 5, previewPageIndex = 2, options = twoUp))
+
+        // 2-Up with non-contiguous custom range "1, 5"
+        val twoUpSparse = twoUp.copy(pageRange = "1, 5")
+        assertEquals("1, 5", PrintJobCalculator.currentPageRangeSpec(rawPageCount = 6, previewPageIndex = 0, options = twoUpSparse))
+    }
 }
