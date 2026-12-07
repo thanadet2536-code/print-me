@@ -349,7 +349,7 @@ private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
 
             OtgStepRow(
                 step = "1",
-                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010), Epson EcoTank (L120–L5290), Fuji Xerox (P115b/M115b/P225d), Brother Laser (HL-L2320D/HL-1110/DCP-1510), HP Laser (M12a/107a), Samsung (ML-2165/M2020) หรือเลเซอร์ PCL 5e",
+                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000–G3010, G2020/G3020/TS3400, LBP2900/3000/6000), Brother InkTank (DCP-T500W/T300/T420W/T520W), Epson EcoTank (L120–L5290), Fuji Xerox, Brother Laser, HP Laser, Samsung หรือ PCL 5e",
             )
             OtgStepRow(
                 step = "2",
@@ -521,7 +521,8 @@ private fun SelectablePrinterCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "เครื่องพิมพ์ Canon รุ่นใหม่กลุ่มนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับในเวอร์ชันนี้ เพื่อป้องกันเครื่องพิมพ์รับคำสั่งผิดพลาด",
+                        text = CanonMaintenance.unsupportedModelReasonThai(printer.detected)
+                            ?: "เครื่องพิมพ์รุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(10.dp),

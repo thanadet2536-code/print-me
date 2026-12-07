@@ -11,8 +11,13 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.hardware.usb.UsbRequest
+import io.printme.canonbjl.CanonCaptEncoder
+import io.printme.canonbjl.CanonCaptModelVariant
+import io.printme.canonbjl.CanonCaptStatusParser
 import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.CanonPrinterStatus
+import io.printme.canonbjl.CaptPacketChannel
+import io.printme.canonbjl.CaptPackets
 import io.printme.canonbjl.DetectedPrinterInfo
 import io.printme.canonbjl.EpsonRemoteCommands
 import io.printme.canonbjl.EpsonStatusFeed
@@ -87,9 +92,9 @@ data class MaintenanceExecutionResult(
 
 /**
  * Direct USB OTG transport for USB printer-class interfaces (Class 7, Subclass 1).
- * Supports Canon IVEC XML / BJRaster3, Epson ESC/P-R, HP PJL / ZjStream,
- * brlaser (Fuji Xerox / Brother), Samsung/HP QPDL, and PCL 5e protocols, plus
- * switching HP Smart Install virtual CD-ROM devices into USB Printer Class mode.
+ * Supports Canon IVEC XML / BJRaster3 / PWG-over-IVEC / CAPT, Epson ESC/P-R, HP PJL / ZjStream,
+ * brlaser (Fuji Xerox / Brother), Brother InkTank (BRJPC / PWG), Samsung/HP QPDL, and PCL 5e
+ * protocols, plus switching HP Smart Install virtual CD-ROM devices into USB Printer Class mode.
  * Uses queued UsbRequest direct ByteBuffers instead of bulkTransfer() for page streams so
  * printer pauses never drop or corrupt partial chunks.
  */
@@ -106,6 +111,8 @@ class CanonUsbTransport private constructor(
     private val isPjlFamily: Boolean
         get() = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2 ||
             protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER ||
+            protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_PWG ||
+            protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_BRJPC ||
             protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL ||
             protocolFamily == PrinterProtocolFamily.GENERIC_PCL5E
 
@@ -114,10 +121,15 @@ class CanonUsbTransport private constructor(
         tonerLabel = when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> "HP 79A (CF279A)"
             PrinterProtocolFamily.BROTHER_BRLASER -> "CT202137 / TN-1000 / TN-2360"
+            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+            PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
+            -> "BT6000BK / BTD60BK + BT5000C/M/Y"
             PrinterProtocolFamily.SAMSUNG_QPDL -> "HP 107A / MLT-D101S / D111S"
             PrinterProtocolFamily.GENERIC_PCL5E -> "ผงหมึกเลเซอร์ PCL 5e"
             PrinterProtocolFamily.CANON_BJRASTER3,
+            PrinterProtocolFamily.CANON_IVEC_PWG,
             PrinterProtocolFamily.EPSON_ESCPR,
+            PrinterProtocolFamily.CANON_CAPT,
             -> "HP 79A (CF279A)"
         },
     )
@@ -142,11 +154,16 @@ class CanonUsbTransport private constructor(
         when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2,
             PrinterProtocolFamily.BROTHER_BRLASER,
+            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+            PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
             PrinterProtocolFamily.SAMSUNG_QPDL,
             PrinterProtocolFamily.GENERIC_PCL5E,
             -> hpPjlFeed.feed(buf, length)
             PrinterProtocolFamily.EPSON_ESCPR -> epsonFeed.feed(buf, length)
-            PrinterProtocolFamily.CANON_BJRASTER3 -> ivecFeed.feed(buf, length)
+            PrinterProtocolFamily.CANON_BJRASTER3,
+            PrinterProtocolFamily.CANON_IVEC_PWG,
+            -> ivecFeed.feed(buf, length)
+            PrinterProtocolFamily.CANON_CAPT -> emptyList()
         }
 
     fun readDeviceId(): String {
@@ -168,6 +185,7 @@ class CanonUsbTransport private constructor(
     }
 
     fun startStatusReader() {
+        if (protocolFamily == PrinterProtocolFamily.CANON_CAPT) return
         val inEp = epIn ?: return
         if (reading) return
         reading = true
@@ -220,17 +238,134 @@ class CanonUsbTransport private constructor(
         val bytes = when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2,
             PrinterProtocolFamily.BROTHER_BRLASER,
+            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+            PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
             PrinterProtocolFamily.SAMSUNG_QPDL,
             PrinterProtocolFamily.GENERIC_PCL5E,
             -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
             PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.STATUS_QUERY
-            PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+            PrinterProtocolFamily.CANON_BJRASTER3,
+            PrinterProtocolFamily.CANON_IVEC_PWG,
+            -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+            PrinterProtocolFamily.CANON_CAPT -> CaptPackets.encode(CaptPackets.CHKXSTATUS)
         }
         conn.bulkTransfer(epOut, bytes, bytes.size, 2000)
     }
 
+    fun createCaptChannel(
+        cancelled: () -> Boolean,
+        @Suppress("UNUSED_PARAMETER") expectedVariant: CanonCaptModelVariant? = null,
+    ): CaptPacketChannel = object : CaptPacketChannel {
+        private val captOut = outputStream(cancelled)
+
+        override fun isCancelled(): Boolean = cancelled()
+
+        override fun send(packet: ByteArray) {
+            if (cancelled()) throw JobCancelledException()
+            captOut.write(packet)
+            captOut.flush()
+        }
+
+        override fun sendRecv(packet: ByteArray): ByteArray {
+            if (cancelled()) throw JobCancelledException()
+            if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+            }
+            val outDeadline = System.currentTimeMillis() + 15_000L
+            var outOff = 0
+            while (outOff < packet.size) {
+                if (cancelled()) throw JobCancelledException()
+                if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                    throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+                }
+                val written = try {
+                    conn.bulkTransfer(epOut, packet, outOff, packet.size - outOff, 500)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (written > 0) {
+                    outOff += written
+                } else if (System.currentTimeMillis() >= outDeadline) {
+                    throw IOException("ส่งคำสั่ง Canon CAPT ผ่าน USB เกินเวลาที่กำหนด (15 วินาที)")
+                }
+            }
+
+            val inEp = epIn ?: throw IOException("ไม่พบ Bulk IN Endpoint บนเครื่องพิมพ์ Canon CAPT")
+            val maxPkt = maxOf(inEp.maxPacketSize, 64)
+            val chunkBuf = ByteArray(maxOf(maxPkt, 4096))
+            var replyBuf = ByteArray(maxOf(maxPkt, 4096))
+            var totalRead = 0
+            var expectingSplit = false
+            var lastProgressAt = System.currentTimeMillis()
+            val deadline = System.currentTimeMillis() + 15_000L
+
+            while (System.currentTimeMillis() < deadline) {
+                if (cancelled()) throw JobCancelledException()
+                if (!usbManager.deviceList.containsKey(device.deviceName)) {
+                    throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
+                }
+                val n = try {
+                    conn.bulkTransfer(inEp, chunkBuf, chunkBuf.size, 500)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (n > 0) {
+                    if (totalRead + n > replyBuf.size) {
+                        replyBuf = replyBuf.copyOf(maxOf(replyBuf.size * 2, totalRead + n).coerceAtMost(65536))
+                    }
+                    val copyLen = minOf(n, replyBuf.size - totalRead)
+                    if (copyLen > 0) {
+                        System.arraycopy(chunkBuf, 0, replyBuf, totalRead, copyLen)
+                        totalRead += copyLen
+                    }
+                    lastProgressAt = System.currentTimeMillis()
+
+                    if (totalRead >= 6) {
+                        val expected = CaptPackets.parseExpectedReplySize(replyBuf[2], replyBuf[3], totalRead)
+                        if (totalRead >= expected) {
+                            break
+                        }
+                        if (!expectingSplit) {
+                            expectingSplit = (totalRead == 6 || totalRead % 64 == 6 || totalRead % maxPkt == 0)
+                        }
+                        if (!expectingSplit) {
+                            break
+                        }
+                    }
+                } else if (totalRead >= 6 && System.currentTimeMillis() - lastProgressAt >= 1500L) {
+                    break
+                }
+            }
+
+            if (totalRead < 6) {
+                throw IOException("ไม่ได้รับข้อมูลตอบกลับจากเครื่องพิมพ์ Canon CAPT ($totalRead ไบต์)")
+            }
+
+            val reply = replyBuf.copyOf(totalRead)
+            val sentCmd = if (packet.size >= 2) CaptPackets.word(packet[0], packet[1]) else 0
+            val replyCmd = CaptPackets.word(reply[0], reply[1])
+            if (replyCmd == CaptPackets.CHKXSTATUS || replyCmd == CaptPackets.CHKSTATUS ||
+                sentCmd == CaptPackets.CHKXSTATUS || sentCmd == CaptPackets.CHKSTATUS
+            ) {
+                val status = CanonCaptStatusParser.parseToCanonPrinterStatus(reply, sentCmd)
+                lastStatus = status
+                lastStatusAtMs = System.currentTimeMillis()
+                onStatus?.invoke(status)
+            }
+            return reply
+        }
+    }
+
     fun queryStatusOnce(timeoutMs: Long = 1200L): CanonPrinterStatus? {
         if (epIn == null) return null
+        if (protocolFamily == PrinterProtocolFamily.CANON_CAPT) {
+            return try {
+                createCaptChannel { false }.sendRecv(CaptPackets.encode(CaptPackets.CHKXSTATUS))
+                lastStatus
+            } catch (_: Exception) {
+                lastStatus
+            }
+        }
         requestStatus()
         awaitSync("QuickProbe", timeoutMs)
         return lastStatus
@@ -283,6 +418,13 @@ class CanonUsbTransport private constructor(
         onWaitingBusy: ((CanonPrinterStatus) -> Unit)? = null,
     ) {
         if (epIn == null) return
+        if (protocolFamily == PrinterProtocolFamily.CANON_CAPT) {
+            try {
+                queryStatusOnce(1200L)
+            } catch (_: Exception) {
+            }
+            return
+        }
         try {
             requestStatus()
         } catch (_: Exception) {
@@ -323,7 +465,7 @@ class CanonUsbTransport private constructor(
         cancelled: () -> Boolean,
         onWaiting: ((CanonPrinterStatus) -> Unit)? = null,
     ) {
-        if (epIn == null) return
+        if (epIn == null || protocolFamily == PrinterProtocolFamily.CANON_CAPT) return
         val isPjl = isPjlFamily
         var lastPollAtMs = System.currentTimeMillis()
         if (!isPjl) {
@@ -390,7 +532,14 @@ class CanonUsbTransport private constructor(
         val initialStatusAtMs = lastStatusAtMs
 
         if (isStatusOnly) {
-            requestStatus()
+            if (protocolFamily == PrinterProtocolFamily.CANON_CAPT) {
+                try {
+                    queryStatusOnce(1200L)
+                } catch (_: Exception) {
+                }
+            } else {
+                requestStatus()
+            }
         } else {
             val out = outputStream(cancelled)
             var offset = 0
@@ -454,7 +603,11 @@ class CanonUsbTransport private constructor(
             if (now - lastPollMs >= 2000L) {
                 lastPollMs = now
                 try {
-                    requestStatus()
+                    if (protocolFamily == PrinterProtocolFamily.CANON_CAPT && isStatusOnly) {
+                        queryStatusOnce(1200L)
+                    } else {
+                        requestStatus()
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -481,15 +634,33 @@ class CanonUsbTransport private constructor(
 
     fun cancelOnPrinter() {
         try {
+            if (protocolFamily == PrinterProtocolFamily.CANON_CAPT) {
+                try {
+                    val variant = CanonModelDetector.resolveCaptVariant(
+                        device.productId,
+                        device.productName.orEmpty(),
+                    )
+                    val ch = createCaptChannel { false }
+                    ch.send(CaptPackets.encode(CaptPackets.GPIO, CanonCaptEncoder.gpioInitFor(variant)))
+                    ch.send(CaptPackets.encode(CaptPackets.JOB_END, byteArrayOf(0x00, 0x00)))
+                } catch (_: Exception) {
+                }
+                softReset()
+                return
+            }
             softReset()
             val bytes = when (protocolFamily) {
                 PrinterProtocolFamily.HP_ZJSTREAM_Z2,
                 PrinterProtocolFamily.BROTHER_BRLASER,
+                PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+                PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
                 PrinterProtocolFamily.SAMSUNG_QPDL,
                 PrinterProtocolFamily.GENERIC_PCL5E,
                 -> HpPjlCommands.END_JOB.toByteArray(Charsets.US_ASCII)
                 PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.CANCEL_RESET
                 PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.CANON_IVEC_PWG -> IvecCommands.cancelJob(jobId = "00000002").toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.CANON_CAPT -> return
             }
             conn.bulkTransfer(epOut, bytes, bytes.size, 3000)
             Thread.sleep(1200)

@@ -17,8 +17,14 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import io.printme.canonbjl.BrLaserEncoder
+import io.printme.canonbjl.BrotherBrjpcEncoder
+import io.printme.canonbjl.BrotherInkjetPwgEncoder
 import io.printme.canonbjl.CanonBjlEncoder
+import io.printme.canonbjl.CanonCaptEncoder
+import io.printme.canonbjl.CanonCaptModelVariant
+import io.printme.canonbjl.CanonIvecPwgEncoder
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.CaptPacketChannel
 import io.printme.canonbjl.EpsonEscprEncoder
 import io.printme.canonbjl.HpZjStreamEncoder
 import io.printme.canonbjl.LayoutMode
@@ -264,6 +270,8 @@ object DocumentPrintPipeline {
         options: PrintOptions,
         onSync: ((String) -> Unit)?,
         totalPagesHint: Int = 0,
+        captChannel: CaptPacketChannel? = null,
+        captVariant: CanonCaptModelVariant = CanonCaptModelVariant.LBP2900,
     ): PageRasterEncoder = when (profile.protocolFamily) {
         PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpZjStreamEncoder(
             out = out,
@@ -271,6 +279,16 @@ object DocumentPrintPipeline {
             printMode = options.printMode,
         )
         PrinterProtocolFamily.BROTHER_BRLASER -> BrLaserEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.BROTHER_INKTANK_PWG -> BrotherInkjetPwgEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.BROTHER_INKTANK_BRJPC -> BrotherBrjpcEncoder(
             out = out,
             paperSize = options.paperSize,
             printMode = options.printMode,
@@ -292,6 +310,12 @@ object DocumentPrintPipeline {
             quietMode = options.quietMode,
             totalPagesHint = totalPagesHint,
         )
+        PrinterProtocolFamily.CANON_IVEC_PWG -> CanonIvecPwgEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+            totalPagesHint = totalPagesHint,
+        )
         PrinterProtocolFamily.CANON_BJRASTER3 -> CanonBjlEncoder(
             out = out,
             profile = profile,
@@ -300,6 +324,21 @@ object DocumentPrintPipeline {
             onSync = onSync,
             quietModeOverride = if (options.quietMode) true else null,
         )
+        PrinterProtocolFamily.CANON_CAPT -> if (captChannel != null) {
+            CanonCaptEncoder(
+                channel = captChannel,
+                paperSize = options.paperSize,
+                printMode = options.printMode,
+                variant = captVariant,
+            )
+        } else {
+            CanonCaptEncoder(
+                out = out,
+                paperSize = options.paperSize,
+                printMode = options.printMode,
+                variant = captVariant,
+            )
+        }
     }
 
     private fun computeTargetRect(encoder: PageRasterEncoder, options: PrintOptions): RectF {
@@ -335,6 +374,8 @@ object DocumentPrintPipeline {
         profile: CanonModelProfile,
         options: PrintOptions,
         onSync: ((String) -> Unit)? = null,
+        captChannel: CaptPacketChannel? = null,
+        captVariant: CanonCaptModelVariant = CanonCaptModelVariant.LBP2900,
         onProgress: (currentPage: Int, totalPages: Int, message: String) -> Unit,
         cancelled: () -> Boolean,
     ) {
@@ -348,6 +389,8 @@ object DocumentPrintPipeline {
                     options = options,
                     onSync = onSync,
                     totalPagesHint = hint,
+                    captChannel = captChannel,
+                    captVariant = captVariant,
                 )
                 val targetRect = computeTargetRect(encoder, options)
                 encoder.startJob()
@@ -372,6 +415,8 @@ object DocumentPrintPipeline {
             options = options,
             onSync = onSync,
             totalPagesHint = copies,
+            captChannel = captChannel,
+            captVariant = captVariant,
         )
         val dpi = encoder.dpi
         val areaW = encoder.printableWidthPx
@@ -530,6 +575,8 @@ object DocumentPrintPipeline {
         options: PrintOptions,
         requestedPageRanges: List<IntRange> = emptyList(),
         onSync: ((String) -> Unit)? = null,
+        captChannel: CaptPacketChannel? = null,
+        captVariant: CanonCaptModelVariant = CanonCaptModelVariant.LBP2900,
         onProgress: (currentPage: Int, totalPages: Int, message: String) -> Unit,
         cancelled: () -> Boolean,
     ) {
@@ -560,6 +607,8 @@ object DocumentPrintPipeline {
                     options = effectiveOptions,
                     onSync = onSync,
                     totalPagesHint = hint,
+                    captChannel = captChannel,
+                    captVariant = captVariant,
                 )
                 val targetRect = computeTargetRect(encoder, effectiveOptions)
                 encoder.startJob()

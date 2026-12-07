@@ -27,6 +27,7 @@ import io.printme.app.usb.CanonUsbTransport
 import io.printme.app.usb.JobCancelledException
 import io.printme.app.usb.PrinterTargetIdentity
 import io.printme.app.usb.UsbSessionLock
+import io.printme.canonbjl.CanonCaptModelVariant
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.PaperSize
@@ -39,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -132,7 +134,10 @@ class PrintMeService : PrintService() {
                 pipeFd.close()
             } catch (_: Exception) {
             }
-            printJob.fail("เครื่องรุ่นนี้ (${preflightDetected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+            printJob.fail(
+                CanonMaintenance.unsupportedModelReasonThai(preflightDetected)
+                    ?: "เครื่องรุ่นนี้ (${preflightDetected.modelName}) ยังไม่รองรับในเวอร์ชันนี้",
+            )
             return
         }
 
@@ -188,8 +193,10 @@ class PrintMeService : PrintService() {
 
                     var (detected, _) = CanonUsbTransport.probePrinterInfo(this@PrintMeService, device)
                     if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
+                        val reason = CanonMaintenance.unsupportedModelReasonThai(detected)
+                            ?: "เครื่องรุ่นนี้ (${detected.modelName}) ยังไม่รองรับในเวอร์ชันนี้"
                         mainHandler.post {
-                            printJob.fail("เครื่องรุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+                            printJob.fail(reason)
                         }
                         return@withSession
                     }
@@ -225,8 +232,10 @@ class PrintMeService : PrintService() {
                         printerName = detected.modelName.ifBlank { profile.displayName }
 
                         if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
+                            val reason = CanonMaintenance.unsupportedModelReasonThai(detected)
+                                ?: "เครื่องรุ่นนี้ ($printerName) ยังไม่รองรับในเวอร์ชันนี้"
                             mainHandler.post {
-                                printJob.fail("เครื่องรุ่นนี้ ($printerName) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้")
+                                printJob.fail(reason)
                             }
                             return@withSession
                         }
@@ -271,7 +280,8 @@ class PrintMeService : PrintService() {
                             cancelled = { cancelFlag.get() },
                         )
 
-                        val out = openedTransport.outputStream { cancelFlag.get() }
+                        val isCapt = profile.protocolFamily == PrinterProtocolFamily.CANON_CAPT
+                        val out = if (isCapt) ByteArrayOutputStream(0) else openedTransport.outputStream { cancelFlag.get() }
                         pipeFd.use { fd ->
                             DocumentPrintPipeline.streamPrintServicePipePdf(
                                 context = this@PrintMeService,
@@ -280,10 +290,18 @@ class PrintMeService : PrintService() {
                                 profile = profile,
                                 options = options,
                                 requestedPageRanges = requestedPageRanges,
-                                onSync = if (profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3) {
+                                onSync = if (profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3 ||
+                                    profile.protocolFamily == PrinterProtocolFamily.CANON_IVEC_PWG
+                                ) {
                                     { stage -> openedTransport.awaitSync(stage) }
                                 } else {
                                     null
+                                },
+                                captChannel = if (isCapt) openedTransport.createCaptChannel { cancelFlag.get() } else null,
+                                captVariant = if (isCapt) {
+                                    CanonModelDetector.resolveCaptVariant(device.productId, detected.modelName)
+                                } else {
+                                    CanonCaptModelVariant.LBP2900
                                 },
                                 onProgress = { cur, total, _ ->
                                     if (total > 0) lastTotalPages = total
@@ -353,18 +371,32 @@ class PrintMeService : PrintService() {
                         )
                         mainHandler.post { printJob.cancel() }
                     } catch (e: Exception) {
-                        val statusHint = transport?.lastStatus?.takeIf { it.isError }?.humanMessage
-                        val msg = statusHint ?: "พิมพ์ไม่สำเร็จ: ${e.message ?: e.javaClass.simpleName}"
-                        prefs.recordPrintHistory(
-                            PrintHistoryRecord(
-                                timestampMs = System.currentTimeMillis(),
-                                title = jobTitle,
-                                printerName = printerName,
-                                pagesInfo = "${paper.id.uppercase()} • ${printJob.info.copies.coerceIn(1, 99)} ชุด",
-                                success = false,
-                            ),
-                        )
-                        mainHandler.post { printJob.fail(msg) }
+                        if (cancelFlag.get()) {
+                            transport?.cancelOnPrinter()
+                            prefs.recordPrintHistory(
+                                PrintHistoryRecord(
+                                    timestampMs = System.currentTimeMillis(),
+                                    title = jobTitle,
+                                    printerName = printerName,
+                                    pagesInfo = "${paper.id.uppercase()} • ${printJob.info.copies.coerceIn(1, 99)} ชุด",
+                                    success = false,
+                                ),
+                            )
+                            mainHandler.post { printJob.cancel() }
+                        } else {
+                            val statusHint = transport?.lastStatus?.takeIf { it.isError }?.humanMessage
+                            val msg = statusHint ?: "พิมพ์ไม่สำเร็จ: ${e.message ?: e.javaClass.simpleName}"
+                            prefs.recordPrintHistory(
+                                PrintHistoryRecord(
+                                    timestampMs = System.currentTimeMillis(),
+                                    title = jobTitle,
+                                    printerName = printerName,
+                                    pagesInfo = "${paper.id.uppercase()} • ${printJob.info.copies.coerceIn(1, 99)} ชุด",
+                                    success = false,
+                                ),
+                            )
+                            mainHandler.post { printJob.fail(msg) }
+                        }
                     } finally {
                         try {
                             transport?.close()
@@ -539,7 +571,7 @@ class PrintMeService : PrintService() {
             }
             val desc = when {
                 isSmartInstall -> "อยู่ในโหมด HP Smart Install (เปิดแอป PrintMe เพื่อสลับเป็นโหมดเครื่องพิมพ์)"
-                isNcceUnsupported -> "รุ่น NCCe ยังไม่รองรับในเวอร์ชันนี้"
+                isNcceUnsupported -> CanonMaintenance.unsupportedModelReasonThai(detected) ?: "รุ่นเครื่องนี้ยังไม่รองรับในเวอร์ชันนี้"
                 hasPerm -> "USB • ${profile.displayName}"
                 else -> "ยังไม่ได้อนุญาต USB (เปิดแอป PrintMe เพื่ออนุญาต)"
             }
