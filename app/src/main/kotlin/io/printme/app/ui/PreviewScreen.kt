@@ -1002,7 +1002,9 @@ private fun PrintSettingsSheetContent(
             }
 
             // 3. Quality
-            val isEpsonEscpr = activePrinter?.effectiveProfile?.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
+            val protocolFamily = activePrinter?.effectiveProfile?.protocolFamily
+            val isEpsonEscpr = protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
+            val isHpZjStream = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("คุณภาพ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1033,7 +1035,7 @@ private fun PrintSettingsSheetContent(
                         label = {
                             Text(
                                 when {
-                                    !supportsColor -> "คมชัด (FastRes 1200)"
+                                    !supportsColor -> if (isHpZjStream) "คมชัด (FastRes 1200)" else "คมชัด (600 DPI)"
                                     isEpsonEscpr -> "ละเอียดสูง (High Quality)"
                                     else -> "คมชัด 600 DPI"
                                 },

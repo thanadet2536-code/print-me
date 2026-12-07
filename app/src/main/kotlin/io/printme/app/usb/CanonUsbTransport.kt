@@ -87,7 +87,8 @@ data class MaintenanceExecutionResult(
 
 /**
  * Direct USB OTG transport for USB printer-class interfaces (Class 7, Subclass 1).
- * Supports both Canon IVEC XML / BJRaster3 and HP PJL / ZjStream protocols, plus
+ * Supports Canon IVEC XML / BJRaster3, Epson ESC/P-R, HP PJL / ZjStream,
+ * brlaser (Fuji Xerox / Brother), Samsung/HP QPDL, and PCL 5e protocols, plus
  * switching HP Smart Install virtual CD-ROM devices into USB Printer Class mode.
  * Uses queued UsbRequest direct ByteBuffers instead of bulkTransfer() for page streams so
  * printer pauses never drop or corrupt partial chunks.
@@ -102,8 +103,24 @@ class CanonUsbTransport private constructor(
     private val protocolFamily: PrinterProtocolFamily,
 ) : Closeable {
 
+    private val isPjlFamily: Boolean
+        get() = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2 ||
+            protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER ||
+            protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL ||
+            protocolFamily == PrinterProtocolFamily.GENERIC_PCL5E
+
     private val ivecFeed = IvecStatusFeed()
-    private val hpPjlFeed = HpPjlStatusFeed()
+    private val hpPjlFeed = HpPjlStatusFeed(
+        tonerLabel = when (protocolFamily) {
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> "HP 79A (CF279A)"
+            PrinterProtocolFamily.BROTHER_BRLASER -> "CT202137 / TN-1000 / TN-2360"
+            PrinterProtocolFamily.SAMSUNG_QPDL -> "HP 107A / MLT-D101S / D111S"
+            PrinterProtocolFamily.GENERIC_PCL5E -> "ผงหมึกเลเซอร์ PCL 5e"
+            PrinterProtocolFamily.CANON_BJRASTER3,
+            PrinterProtocolFamily.EPSON_ESCPR,
+            -> "HP 79A (CF279A)"
+        },
+    )
     private val epsonFeed = EpsonStatusFeed()
 
     @Volatile
@@ -123,7 +140,11 @@ class CanonUsbTransport private constructor(
 
     private fun feedStatus(buf: ByteArray, length: Int): List<CanonPrinterStatus> =
         when (protocolFamily) {
-            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> hpPjlFeed.feed(buf, length)
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+            PrinterProtocolFamily.BROTHER_BRLASER,
+            PrinterProtocolFamily.SAMSUNG_QPDL,
+            PrinterProtocolFamily.GENERIC_PCL5E,
+            -> hpPjlFeed.feed(buf, length)
             PrinterProtocolFamily.EPSON_ESCPR -> epsonFeed.feed(buf, length)
             PrinterProtocolFamily.CANON_BJRASTER3 -> ivecFeed.feed(buf, length)
         }
@@ -167,7 +188,7 @@ class CanonUsbTransport private constructor(
                         onStatus?.invoke(st)
                     }
                 } else {
-                    if (protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                    if (isPjlFamily) {
                         val pending = hpPjlFeed.flushPending()
                         for (st in pending) {
                             lastStatus = st
@@ -197,7 +218,11 @@ class CanonUsbTransport private constructor(
 
     fun requestStatus() {
         val bytes = when (protocolFamily) {
-            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+            PrinterProtocolFamily.BROTHER_BRLASER,
+            PrinterProtocolFamily.SAMSUNG_QPDL,
+            PrinterProtocolFamily.GENERIC_PCL5E,
+            -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
             PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.STATUS_QUERY
             PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
         }
@@ -235,7 +260,7 @@ class CanonUsbTransport private constructor(
                         parsed.forEach { onStatus?.invoke(it) }
                         break
                     }
-                } else if (protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                } else if (isPjlFamily) {
                     val pending = hpPjlFeed.flushPending()
                     if (pending.isNotEmpty()) {
                         lastStatus = pending.last()
@@ -299,9 +324,9 @@ class CanonUsbTransport private constructor(
         onWaiting: ((CanonPrinterStatus) -> Unit)? = null,
     ) {
         if (epIn == null) return
-        val isHpPjl = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+        val isPjl = isPjlFamily
         var lastPollAtMs = System.currentTimeMillis()
-        if (!isHpPjl) {
+        if (!isPjl) {
             try {
                 requestStatus()
             } catch (_: Exception) {
@@ -334,7 +359,7 @@ class CanonUsbTransport private constructor(
                 throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
             }
             val now = System.currentTimeMillis()
-            if (!isHpPjl || now - lastPollAtMs >= 5000L) {
+            if (!isPjl || now - lastPollAtMs >= 5000L) {
                 lastPollAtMs = now
                 try {
                     requestStatus()
@@ -458,7 +483,11 @@ class CanonUsbTransport private constructor(
         try {
             softReset()
             val bytes = when (protocolFamily) {
-                PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.END_JOB.toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+                PrinterProtocolFamily.BROTHER_BRLASER,
+                PrinterProtocolFamily.SAMSUNG_QPDL,
+                PrinterProtocolFamily.GENERIC_PCL5E,
+                -> HpPjlCommands.END_JOB.toByteArray(Charsets.US_ASCII)
                 PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.CANCEL_RESET
                 PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
             }

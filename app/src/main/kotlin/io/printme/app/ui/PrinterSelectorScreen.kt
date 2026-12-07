@@ -349,7 +349,7 @@ private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
 
             OtgStepRow(
                 step = "1",
-                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010), Epson EcoTank (L3210, L3110, L3250) หรือ HP LaserJet Pro (M12a, M12w, P1102)",
+                text = "เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010), Epson EcoTank (L120–L5290), Fuji Xerox (P115b/M115b/P225d), Brother Laser (HL-L2320D/HL-1110/DCP-1510), HP Laser (M12a/107a), Samsung (ML-2165/M2020) หรือเลเซอร์ PCL 5e",
             )
             OtgStepRow(
                 step = "2",

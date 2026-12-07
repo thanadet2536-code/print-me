@@ -138,10 +138,24 @@ fun MaintenanceScreen(
             override = selectedProtocol,
         )
     }
-    val isHpLaser = resolvedProtocol == MaintenanceProtocol.HP_PJL
+    val isLaser = resolvedProtocol == MaintenanceProtocol.HP_PJL || resolvedProtocol == MaintenanceProtocol.LASER_PJL
     val isEpsonRemote = resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE
-    var guideExpanded by remember(activePrinter?.deviceKey, isHpLaser) {
-        mutableStateOf(activePrinter == null || isHpLaser)
+    var guideExpanded by remember(activePrinter?.deviceKey, isLaser) {
+        mutableStateOf(activePrinter == null || isLaser)
+    }
+
+    val guide = if (activePrinter != null) {
+        CanonMaintenance.guideFor(
+            profile = activePrinter.effectiveProfile,
+            productId = activePrinter.device.productId,
+            modelName = activePrinter.detected.modelName,
+        )
+    } else {
+        CanonMaintenance.guideFor(
+            profile = fallbackGuideProfile,
+            productId = 0,
+            modelName = fallbackGuideModelHint,
+        )
     }
 
     val coroutineScope = rememberCoroutineScope()
@@ -341,7 +355,7 @@ fun MaintenanceScreen(
             // 1. Live Status & Ink / Toner Telemetry Card
             LiveTelemetryCard(
                 canSendUsb = canSendUsb,
-                isLaser = isHpLaser,
+                isLaser = isLaser,
                 jobState = jobState,
                 onRefreshStatus = {
                     if (activePrinter != null && canSendUsb) {
@@ -350,7 +364,7 @@ fun MaintenanceScreen(
                 },
             )
 
-            if (!isHpLaser) {
+            if (!isLaser) {
                 // Deep Clean Cooldown & 24h Warning Banners
                 if (deepCleanRestRemainingSec > 0L) {
                     val mins = deepCleanRestRemainingSec / 60L
@@ -644,34 +658,25 @@ fun MaintenanceScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "เครื่องพิมพ์เลเซอร์ขาวดำ (HP 79A Toner)",
+                            activePrinter?.effectiveProfile?.displayName ?: guide.familyTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            "เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่จำเป็นต้องล้างหัวพิมพ์หรือไล่อากาศหมึกน้ำ กดไอคอนรีเฟรชด้านบนเพื่อเช็กสถานะ PJL / โทนเนอร์ หรือดูคู่มือไฟ LED และแก้กระดาษติดด้านล่างได้ทันที",
+                            guide.inkNoteThai,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่จำเป็นต้องล้างหัวพิมพ์ — กดไอคอนรีเฟรชด้านบนเพื่อเช็กสถานะ PJL / โทนเนอร์",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
             }
 
             // 4. Expandable Hardware Physical Button / Blink Code Guide
-            val guide = if (activePrinter != null) {
-                CanonMaintenance.guideFor(
-                    profile = activePrinter.effectiveProfile,
-                    productId = activePrinter.device.productId,
-                    modelName = activePrinter.detected.modelName,
-                )
-            } else {
-                CanonMaintenance.guideFor(
-                    profile = fallbackGuideProfile,
-                    productId = 0,
-                    modelName = fallbackGuideModelHint,
-                )
-            }
-
             ElevatedCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -693,7 +698,7 @@ fun MaintenanceScreen(
                             Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Column {
                                 Text(
-                                    if (isHpLaser) "คู่มือไฟสถานะ / โทนเนอร์ HP LaserJet" else "คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ",
+                                    if (isLaser) "คู่มือไฟสถานะ / โทนเนอร์เครื่องเลเซอร์" else "คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -763,6 +768,38 @@ fun MaintenanceScreen(
                                         fallbackGuideModelHint = "Epson EcoTank L3210"
                                     },
                                     label = { Text("Epson L3210") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.FUJI_XEROX_P115B,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.FUJI_XEROX_P115B
+                                        fallbackGuideModelHint = "Fuji Xerox DocuPrint P115b"
+                                    },
+                                    label = { Text("Fuji Xerox P115b") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.BROTHER_LASER,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.BROTHER_LASER
+                                        fallbackGuideModelHint = "Brother HL-L2320D"
+                                    },
+                                    label = { Text("Brother Laser") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
+                                        fallbackGuideModelHint = "HP Laser 107a"
+                                    },
+                                    label = { Text("HP 107a / Samsung") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.PCL5E_LASER,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.PCL5E_LASER
+                                        fallbackGuideModelHint = "PCL 5e Laser"
+                                    },
+                                    label = { Text("PCL 5e Laser") },
                                 )
                             }
                         }
@@ -850,6 +887,13 @@ fun MaintenanceScreen(
                                 MaintenanceProtocol.AUTO,
                                 MaintenanceProtocol.HP_PJL,
                             )
+                            PrinterProtocolFamily.BROTHER_BRLASER,
+                            PrinterProtocolFamily.SAMSUNG_QPDL,
+                            PrinterProtocolFamily.GENERIC_PCL5E,
+                            -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.LASER_PJL,
+                            )
                             PrinterProtocolFamily.EPSON_ESCPR -> listOf(
                                 MaintenanceProtocol.AUTO,
                                 MaintenanceProtocol.EPSON_REMOTE,
@@ -910,7 +954,7 @@ private fun LiveTelemetryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    if (isLaser) "สถานะเครื่อง & โทนเนอร์ (HP PJL)" else "สถานะเครื่อง & ระดับหมึกสด",
+                    if (isLaser) "สถานะเครื่อง & โทนเนอร์ (PJL)" else "สถานะเครื่อง & ระดับหมึกสด",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -930,7 +974,7 @@ private fun LiveTelemetryCard(
             if (status == null) {
                 Text(
                     if (isLaser) {
-                        "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะเครื่องและผงหมึกจาก HP LaserJet"
+                        "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะเครื่องและผงหมึกจากเครื่องพิมพ์เลเซอร์"
                     } else {
                         "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านระดับหมึกและสถานะล่าสุดจากเครื่องพิมพ์"
                     },

@@ -64,6 +64,30 @@ class AppPrintOptionsTest {
         assertTrue(epson.supportsQuietMode)
         assertFalse(epson.defaultSafeBottomMargin)
 
+        val fujiXerox = CanonModelProfile.FUJI_XEROX_P115B
+        assertEquals(PrinterProtocolFamily.BROTHER_BRLASER, fujiXerox.protocolFamily)
+        assertFalse(fujiXerox.supportsColor)
+        assertFalse(fujiXerox.supportsQuietMode)
+        assertFalse(fujiXerox.defaultSafeBottomMargin)
+
+        val brotherLaser = CanonModelProfile.BROTHER_LASER
+        assertEquals(PrinterProtocolFamily.BROTHER_BRLASER, brotherLaser.protocolFamily)
+        assertFalse(brotherLaser.supportsColor)
+        assertFalse(brotherLaser.supportsQuietMode)
+        assertFalse(brotherLaser.defaultSafeBottomMargin)
+
+        val hp107a = CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
+        assertEquals(PrinterProtocolFamily.SAMSUNG_QPDL, hp107a.protocolFamily)
+        assertFalse(hp107a.supportsColor)
+        assertFalse(hp107a.supportsQuietMode)
+        assertFalse(hp107a.defaultSafeBottomMargin)
+
+        val pcl5e = CanonModelProfile.PCL5E_LASER
+        assertEquals(PrinterProtocolFamily.GENERIC_PCL5E, pcl5e.protocolFamily)
+        assertFalse(pcl5e.supportsColor)
+        assertFalse(pcl5e.supportsQuietMode)
+        assertFalse(pcl5e.defaultSafeBottomMargin)
+
         val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
         assertEquals(1, tonerBars.size)
         assertEquals("โทนเนอร์ดำ (Toner)", tonerBars[0].labelThai)
