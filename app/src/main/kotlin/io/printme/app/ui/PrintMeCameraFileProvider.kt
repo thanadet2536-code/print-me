@@ -14,6 +14,12 @@ class PrintMeCameraFileProvider : FileProvider() {
             return getUriForFile(context, "${context.packageName}.camera.fileprovider", file)
         }
 
+        fun deleteTempCapture(context: Context, uri: Uri) {
+            if (uri.authority == "${context.packageName}.camera.fileprovider") {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+            }
+        }
+
         fun pruneOldCaptures(context: Context, maxAgeMs: Long = 24L * 3600_000L) {
             val dir = File(context.cacheDir, "camera")
             if (!dir.exists()) return

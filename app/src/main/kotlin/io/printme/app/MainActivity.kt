@@ -90,8 +90,8 @@ class MainActivity : ComponentActivity() {
                 val printHistory by viewModel.printHistory.collectAsState()
                 val deepCleanRestRemainingSec by viewModel.deepCleanRestRemainingSec.collectAsState()
                 val protocolOverrides by viewModel.protocolOverrides.collectAsState()
-                val idCardFrontUri by viewModel.idCardFrontUri.collectAsState()
-                val idCardBackUri by viewModel.idCardBackUri.collectAsState()
+                val idCardFront by viewModel.idCardFront.collectAsState()
+                val idCardBack by viewModel.idCardBack.collectAsState()
 
                 val activePrinter = viewModel.resolveActivePrinter(printers)
 
@@ -279,10 +279,10 @@ class MainActivity : ComponentActivity() {
                             }
                             AppScreen.ID_CARD -> screenState.SaveableStateProvider("id_card_${tab.name}") {
                                 IdCardScreen(
-                                    frontUri = idCardFrontUri,
-                                    backUri = idCardBackUri,
-                                    onFrontUriChange = viewModel::setIdCardFrontUri,
-                                    onBackUriChange = viewModel::setIdCardBackUri,
+                                    front = idCardFront,
+                                    back = idCardBack,
+                                    onFrontChange = viewModel::setIdCardFront,
+                                    onBackChange = viewModel::setIdCardBack,
                                     onOpenPreview = viewModel::openIdCardPreview,
                                     onBack = viewModel::navigateHome,
                                 )
