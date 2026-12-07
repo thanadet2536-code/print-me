@@ -16,3 +16,4 @@ dist/*.apk
 tools/out/
 __pycache__/
 *.pyc
+.kotlin/

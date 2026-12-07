@@ -185,7 +185,7 @@ fun PreviewScreen(
                                     isNcceUnsupported -> "รุ่นนี้ใช้โปรโตคอล NCCe (ยังไม่รองรับใน v0.2.1)"
                                     isEnqueueing -> "กำลังเตรียมไฟล์เข้าคิว..."
                                     !activePrinter.hasPermission -> "ขอสิทธิ์ USB และสั่งพิมพ์"
-                                    else -> "สั่งพิมพ์ผ่าน USB"
+                                    else -> if (options.pageRange.isBlank() && totalPages > 0) "สั่งพิมพ์ ${totalPages * options.copies} แผ่น" else "สั่งพิมพ์ผ่าน USB"
                                 },
                             )
                         }
@@ -297,6 +297,27 @@ fun PreviewScreen(
                         Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = "หน้าถัดไป")
                     }
                 }
+            }
+
+
+            // One-line settings summary so the user can verify before printing
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = listOf(
+                        options.paperSize.displayName,
+                        options.printMode.displayName,
+                        options.scaleMode.displayName,
+                        "${options.copies} ชุด",
+                        if (options.pageRange.isBlank()) "ทุกหน้า" else "หน้า ${options.pageRange}",
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
 
             // Paper Size
