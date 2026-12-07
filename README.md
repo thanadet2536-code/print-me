@@ -6,7 +6,7 @@
 
 ---
 
-## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.6.1` (USB OTG)
+## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.7.0` (USB OTG)
 
 ใช้โปรโตคอล **IVEC XML + Canon BJRaster3 (`ESC (` + PackBits)** สำหรับ Canon PIXMA รุ่นคลาสสิก, **PWG-over-IVEC (`IVEC V2` + `RaS2`)** สำหรับ Canon NCCe รุ่นใหม่, **Canon CAPT + Hi-SCoA** สำหรับ Canon Laser Shot LBP2900–LBP6000, **Brother InkTank BRJPC (JPEG-in-`'G'`)** และ **PWG Raster (`RaS2`)**, **ESC/P-R (`REMOTE1` + `setq`/`setj`/`dsnd` PackBits RGB3) + `@BDC ST2`** สำหรับ Epson L-Series/EcoTank, **Zenographics ZjStream (`-z2 -P -L0`) + ITU-T T.82 JBIG1** สำหรับ HP M12a/P1102, **`brlaser` (`@PJL` + Mode `1030m`)** สำหรับ Fuji Xerox P115b & Brother Laser, **QPDL v2 + Compression `0x11` (SpliX)** สำหรับ HP Laser 107a / Samsung SPL, และ **PCL 5e (`ESC *b2M` TIFF PackBits)** สำหรับเลเซอร์สำนักงาน:
 
@@ -28,7 +28,7 @@
 
 ---
 
-## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.6.1`)
+## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.7.0`)
 
 ### 1. การพิมพ์เอกสาร & ระบบจัดการหน้ากระดาษ
 - **3-Tab Bottom Navigation (`พิมพ์` / `บำรุงรักษา` / `ตั้งค่า`):**
@@ -66,8 +66,10 @@
 - **Pre-Install `PackageInfo` Verification:** ตรวจ `packageName` ตรงกัน, `versionCode > installed` (กัน downgrade), และ **signing certificate SHA-256 digest** ตรงกับแอปที่ติดตั้งอยู่ก่อนส่งให้ Android PackageInstaller
 - ปิดกั้นการเรียกตรวจสอบอัปเดตทั้งแบบอัตโนมัติและกดมือด้วย `BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported`
 
-### 5. การออกแบบ UX/UI ใหม่ทั้งระบบ (`v0.2.2` – `v0.6.0`)
-- **Fixed Brand Theme & Thai Readability (`PrintMeTheme`):** ใช้สีหลักแบรนด์ `#0B4F8C` แบบตายตัว (ปิด Dynamic Color), ปรับขนาดฟอนต์ภาษาไทยอ่านสบาย (`>= 16sp`), และมุมโค้ง `16dp`
+### 5. การออกแบบ UX/UI ใหม่ทั้งระบบ (`v0.7.0`)
+- หน้าแรกเปิด PDF หรือรูปภาพได้ทันที พร้อมทางเข้าคู่มือเชื่อมต่อ USB และเครื่องมือพิมพ์บัตรหรือหน้าทดสอบ
+- หน้าตัวอย่างแสดงเครื่องพิมพ์ที่เลือกและสรุปการตั้งค่าก่อนพิมพ์ ส่วนหน้าบัตรระบุชัดว่าต้องเพิ่มรูปด้านหน้าและสามารถเพิ่มด้านหลังได้
+- หน้าเลือกเครื่องพิมพ์ บำรุงรักษา ตั้งค่า อัปเดต และตัวเลือกพิมพ์ของ Android จัดกลุ่มการทำงานตามลำดับการใช้งาน รองรับธีมสว่างและมืดด้วยสีหลักเขียวอมฟ้า
 - **Whole-App 3-Tab Structure & Everyday Language:** ลดศัพท์เทคนิคบนหน้าจอหลัก, ใช้ `PickVisualMedia` Photo Picker, เพิ่มกล้องในหน้าบัตรประชาชน, ซ่อนเมนูโปรไฟล์/Diagnostics ไว้ในแท็บ `ตั้งค่า` และเมนู `⋮`, Auto-return จากหน้าเลือกเครื่องเมื่อต่อสาย/อนุญาต USB สำเร็จ, และไม่โหลดตัวอย่างซ้ำเมื่อปรับจำนวนชุด/สี/โหมดเงียบ
 - **`PrinterSelectorScreen` (USB OTG + Wi-Fi Placeholder):** เลือกเครื่องพิมพ์ USB OTG (จำ `selectedPrinterKey` ข้ามครั้ง) พร้อมแท็บ Wi-Fi ที่แจ้งสถานะชัดเจนโดย **ไม่เพิ่มสิทธิ์เครือข่ายใดๆ** (`offline` flavor ไร้สิทธิ์เน็ต 100%)
 - **Visual `InkLevelBars` (`CIR` `%` + `CTK` / `@BDC INK` + `TONER`):** แสดงกราฟแท่งระดับหมึกแยกสี (`C`/`M`/`Y`/`K`/`BK`) และโทนเนอร์ (`TONER`) จากทั้ง `%` และข้อความสถานะ
@@ -117,7 +119,7 @@ Android อนุญาตให้ติดตั้ง APK เวอร์ช�
    ```
 2. ใส่ใน GitHub Repository **Settings → Secrets and variables → Actions**:
    - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`printme`), `KEY_PASSWORD`
-3. เมื่อแก้โค้ดเพิ่มฟีเจอร์แล้ว ให้ปรับ `versionCode` / `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag จากนั้น `git tag v0.6.1 && git push --tags` — `.github/workflows/release.yml` จะตรวจสอบ tag เทียบ `versionName`, รัน tests, บิลด์, เซ็น, ตรวจ `aapt2` offline APK, และอัปโหลด APK + `.sha256` + `SHA256SUMS.txt` ขึ้น GitHub Releases
+3. เมื่อออกรุ่นใหม่ ให้เพิ่ม `versionCode` และตั้ง `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag ของรุ่นนั้น เช่น `git tag v0.7.0 && git push origin v0.7.0` จากนั้น `.github/workflows/release.yml` จะตรวจสอบเวอร์ชัน รันชุดทดสอบ บิลด์และเซ็น APK ตรวจสิทธิ์ของรุ่น Offline และอัปโหลดไฟล์พร้อม SHA-256 ไปยัง GitHub Releases
 
 ---
 

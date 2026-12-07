@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -28,21 +29,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -50,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -62,14 +67,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,11 +97,11 @@ fun IdCardScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var scalePercent by remember { mutableIntStateOf(100) }
-    var highContrastMono by remember { mutableStateOf(false) }
-    var pendingFrontCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingBackCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var cameraErrorText by remember { mutableStateOf<String?>(null) }
+    var scalePercent by rememberSaveable { mutableIntStateOf(100) }
+    var highContrastMono by rememberSaveable { mutableStateOf(false) }
+    var pendingFrontCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingBackCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var cameraErrorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val frontGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -134,9 +142,9 @@ fun IdCardScreen(
         } catch (_: ActivityNotFoundException) {
             pendingFrontCameraUri = null
             cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             pendingFrontCameraUri = null
-            cameraErrorText = "เปิดกล้องไม่สำเร็จ: ${e.message ?: "กรุณาใช้ปุ่ม 'เลือกรูป'"}"
+            cameraErrorText = "เปิดกล้องไม่ได้ ลองถ่ายรูปอีกครั้งหรือใช้ปุ่มเลือกรูป"
         }
     }
 
@@ -148,9 +156,9 @@ fun IdCardScreen(
         } catch (_: ActivityNotFoundException) {
             pendingBackCameraUri = null
             cameraErrorText = "ไม่พบแอปกล้องบนเครื่องนี้ กรุณาใช้ปุ่ม 'เลือกรูป' แทน"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             pendingBackCameraUri = null
-            cameraErrorText = "เปิดกล้องไม่สำเร็จ: ${e.message ?: "กรุณาใช้ปุ่ม 'เลือกรูป'"}"
+            cameraErrorText = "เปิดกล้องไม่ได้ ลองถ่ายรูปอีกครั้งหรือใช้ปุ่มเลือกรูป"
         }
     }
 
@@ -162,162 +170,173 @@ fun IdCardScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "กลับ")
                     }
                 },
-                title = {
-                    Column {
-                        Text("ถ่ายเอกสารบัตรประชาชน", fontWeight = FontWeight.Bold)
-                        Text(
-                            "จัดวางหน้า–หลังอัตโนมัติลง A4 พร้อมมุมตัด",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
+                title = { Text("ถ่ายเอกสารบัตร", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (frontUri == null) {
-                        FilledTonalButton(
-                            onClick = {
-                                frontGalleryPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp),
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("เลือกรูปด้านหน้าบัตรก่อน")
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                onOpenPreview(frontUri, backUri, scalePercent, highContrastMono)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp),
-                        ) {
-                            Icon(Icons.Default.Badge, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("ดูตัวอย่างจัดหน้า A4")
-                        }
+                    Button(
+                        onClick = { frontUri?.let { onOpenPreview(it, backUri, scalePercent, highContrastMono) } },
+                        enabled = frontUri != null,
+                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 52.dp),
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (frontUri == null) "เพิ่มรูปด้านหน้าเพื่อดูตัวอย่าง" else "ดูตัวอย่างบนกระดาษ A4")
                     }
                 }
             }
         },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            if (cameraErrorText != null) {
+            Column(
+                modifier = Modifier.widthIn(max = 672.dp).fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        Text(
-                            cameraErrorText.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { cameraErrorText = null }) {
-                            Text("ปิด")
+                        Icon(Icons.Default.Badge, contentDescription = null, modifier = Modifier.size(28.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                "จัดบัตรประชาชนลง A4",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Text(
+                                "เพิ่มรูปด้านหน้าและด้านหลังได้ในแผ่นเดียว ระบบใส่มุมตัดให้อัตโนมัติ",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
-            }
-
-            // Front Image Card
-            IdCardSlotCard(
-                context = context,
-                title = "ด้านหน้าบัตร (จำเป็น)",
-                emptyHint = "ถ่ายรูปหรือเลือกรูปด้านหน้าบัตร",
-                uri = frontUri,
-                onTakePhoto = launchFrontCamera,
-                onPickGallery = {
-                    frontGalleryPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                },
-                onClear = if (frontUri != null) ({ onFrontUriChange(null) }) else null,
-            )
-
-            // Back Image Card
-            IdCardSlotCard(
-                context = context,
-                title = "ด้านหลังบัตร (ไม่บังคับ)",
-                emptyHint = "เว้นว่างได้หากพิมพ์เฉพาะด้านหน้า",
-                uri = backUri,
-                onTakePhoto = launchBackCamera,
-                onPickGallery = {
-                    backGalleryPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                },
-                onClear = if (backUri != null) ({ onBackUriChange(null) }) else null,
-            )
-
-            // Scale Selection
-            Text("ขนาดบัตรบนกระดาษ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = scalePercent == 100,
-                    onClick = { scalePercent = 100 },
-                    label = { Text("100% ขนาดจริง (85.6 × 54 มม.)") },
-                )
-                FilterChip(
-                    selected = scalePercent == 120,
-                    onClick = { scalePercent = 120 },
-                    label = { Text("120% ขยายอ่านง่าย") },
-                )
-            }
-
-            // High-Contrast Mono Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                ) {
-                    Text(
-                        "โหมดถ่ายเอกสารขาวดำคมชัด",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "ปรับภาพถ่ายให้คมชัดและลดพื้นหลังเทาเหมือนถ่ายเอกสาร",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (cameraErrorText != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Text(
+                                cameraErrorText.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { cameraErrorText = null }) {
+                                Text("ปิด")
+                            }
+                        }
+                    }
                 }
-                Switch(
-                    checked = highContrastMono,
-                    onCheckedChange = { highContrastMono = it },
+
+                IdCardSlotCard(
+                    context = context,
+                    title = "ด้านหน้าบัตร",
+                    emptyHint = "จำเป็นสำหรับจัดหน้ากระดาษ",
+                    uri = frontUri,
+                    onTakePhoto = launchFrontCamera,
+                    onPickGallery = {
+                        frontGalleryPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onClear = if (frontUri != null) ({ onFrontUriChange(null) }) else null,
                 )
+
+                IdCardSlotCard(
+                    context = context,
+                    title = "ด้านหลังบัตร",
+                    emptyHint = "เว้นว่างได้หากพิมพ์เฉพาะด้านหน้า",
+                    uri = backUri,
+                    onTakePhoto = launchBackCamera,
+                    onPickGallery = {
+                        backGalleryPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onClear = if (backUri != null) ({ onBackUriChange(null) }) else null,
+                )
+
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "ขนาดบัตรบนกระดาษ",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = scalePercent == 100,
+                                onClick = { scalePercent = 100 },
+                                label = { Text("100% ขนาดจริง (85.6 × 54 มม.)") },
+                            )
+                            FilterChip(
+                                selected = scalePercent == 120,
+                                onClick = { scalePercent = 120 },
+                                label = { Text("120% ขยายอ่านง่าย") },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.small)
+                                .toggleable(
+                                    value = highContrastMono,
+                                    role = Role.Switch,
+                                    onValueChange = { highContrastMono = it },
+                                )
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            ) {
+                                Text(
+                                    "เพิ่มความคมชัดแบบขาวดำ",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "ลดพื้นหลังเทาและเน้นข้อความบนบัตร",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = highContrastMono,
+                                onCheckedChange = null,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -351,7 +370,7 @@ private fun IdCardSlotCard(
         }
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -361,10 +380,30 @@ private fun IdCardSlotCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (uri == null) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Icon(
+                        if (uri == null) Icons.Default.Badge else Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.padding(10.dp).size(20.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+                    Text(
+                        if (uri == null) emptyHint else "เพิ่มรูปแล้ว",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (onClear != null) {
                     IconButton(onClick = onClear) {
-                        Icon(Icons.Default.Close, contentDescription = "ล้างรูปที่เลือก")
+                        Icon(Icons.Default.Close, contentDescription = "นำรูป$title ออก")
                     }
                 }
             }
@@ -375,7 +414,7 @@ private fun IdCardSlotCard(
                         .fillMaxWidth()
                         .height(136.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFE9EDF2))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -398,12 +437,6 @@ private fun IdCardSlotCard(
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
-                Text(
-                    emptyHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             Row(
@@ -412,9 +445,10 @@ private fun IdCardSlotCard(
             ) {
                 FilledTonalButton(
                     onClick = onTakePhoto,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 46.dp),
+                        .heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -422,9 +456,10 @@ private fun IdCardSlotCard(
                 }
                 OutlinedButton(
                     onClick = onPickGallery,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 46.dp),
+                        .heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +54,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,10 +71,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,13 +124,12 @@ fun MaintenanceScreen(
 ) {
     val isNcceUnsupported = activePrinter != null && CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
     val isSmartInstall = activePrinter?.isSmartInstallMode == true
-    val canSendUsb = activePrinter != null && !isNcceUnsupported && !isSmartInstall
-    var selectedInkGroup by remember { mutableStateOf(InkGroup.ALL) }
-    var showDeepCleanConfirm by remember { mutableStateOf(false) }
-    var advancedProtocolExpanded by remember { mutableStateOf(false) }
-    var historyExpanded by remember { mutableStateOf(false) }
-    var fallbackGuideProfile by remember { mutableStateOf(CanonModelProfile.G2000_G2010) }
-    var fallbackGuideModelHint by remember { mutableStateOf("G2010") }
+    val canSendUsb = activePrinter?.hasPermission == true && !isNcceUnsupported && !isSmartInstall
+    var selectedInkGroup by rememberSaveable(activePrinter?.deviceKey) { mutableStateOf(InkGroup.ALL) }
+    var advancedProtocolExpanded by rememberSaveable { mutableStateOf(false) }
+    var historyExpanded by rememberSaveable { mutableStateOf(false) }
+    var fallbackGuideProfile by rememberSaveable { mutableStateOf(CanonModelProfile.G2000_G2010) }
+    var fallbackGuideModelHint by rememberSaveable { mutableStateOf("G2010") }
 
     val resolvedProtocol = if (activePrinter != null) {
         CanonMaintenance.resolveProtocol(
@@ -144,8 +152,11 @@ fun MaintenanceScreen(
     val isCaptStatus = resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS
     val isBrotherPjl = resolvedProtocol == MaintenanceProtocol.BROTHER_PJL
     val isEpsonRemote = resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE
-    var guideExpanded by remember(activePrinter?.deviceKey, isLaser, isBrotherPjl) {
-        mutableStateOf(activePrinter == null || isLaser || isBrotherPjl)
+    var guideExpanded by rememberSaveable(activePrinter?.deviceKey, resolvedProtocol) {
+        mutableStateOf(activePrinter == null || isLaser || isBrotherPjl || isNcceUnsupported)
+    }
+    var showDeepCleanConfirm by remember(activePrinter?.device?.deviceId, resolvedProtocol, canSendUsb) {
+        mutableStateOf(false)
     }
 
     val guide = if (activePrinter != null) {
@@ -165,13 +176,6 @@ fun MaintenanceScreen(
     val coroutineScope = rememberCoroutineScope()
     val guideRequester = remember { BringIntoViewRequester() }
 
-    val statusDotColor = when {
-        activePrinter == null -> PrintMeStatusColors.ErrorRed
-        isNcceUnsupported || jobState.latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
-        !activePrinter.hasPermission || isSmartInstall -> PrintMeStatusColors.WarningAmber
-        else -> PrintMeStatusColors.ReadyGreen
-    }
-
     val openHardwareGuide: () -> Unit = {
         guideExpanded = true
         coroutineScope.launch {
@@ -179,7 +183,7 @@ fun MaintenanceScreen(
         }
     }
 
-    if (showDeepCleanConfirm && activePrinter != null) {
+    if (showDeepCleanConfirm && activePrinter != null && canSendUsb) {
         DeepCleanConfirmDialog(
             inkGroup = selectedInkGroup,
             restRemainingSec = deepCleanRestRemainingSec,
@@ -203,36 +207,10 @@ fun MaintenanceScreen(
                         }
                     }
                 },
-                title = {
-                    Column {
-                        Text("บำรุงรักษา", fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenPrinterSelector)
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            StatusDot(color = statusDotColor, sizeDp = 8)
-                            Text(
-                                activePrinter?.detected?.modelName
-                                    ?: "ไม่ได้เชื่อมต่อเครื่องพิมพ์ • แตะเพื่อเชื่อมต่อ",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (canSendUsb && activePrinter.hasPermission) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    statusDotColor
-                                },
-                            )
-                        }
-                    }
-                },
+                title = { Text("ดูแลเครื่องพิมพ์", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = onRefreshUsb) {
-                        Icon(Icons.Default.Refresh, contentDescription = "รีเฟรช USB")
+                        Icon(Icons.Default.Refresh, contentDescription = "ค้นหาเครื่องพิมพ์ USB อีกครั้ง")
                     }
                 },
             )
@@ -243,6 +221,9 @@ fun MaintenanceScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(bottom = contentPadding.calculateBottomPadding())
+                .wrapContentWidth()
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -254,43 +235,12 @@ fun MaintenanceScreen(
                 onClearQueue = onClearQueue,
             )
 
-            if (activePrinter == null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Default.Usb, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                "เสียบสาย USB OTG เพื่อส่งคำสั่งดูแลรักษาและอ่านสถานะเครื่อง",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Text(
-                            "หากยังไม่ได้ต่อเครื่อง สามารถเลือกดูคู่มือหน้าเครื่องหรือไฟ LED ด้านล่างได้ทันที",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Button(
-                            onClick = onOpenPrinterSelector,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Icon(Icons.Default.Usb, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("เชื่อมต่อเครื่องพิมพ์")
-                        }
-                    }
-                }
-            }
+            MaintenanceConnectionCard(
+                printer = activePrinter,
+                isUnsupported = isNcceUnsupported,
+                isSmartInstall = isSmartInstall,
+                onOpenPrinterSelector = onOpenPrinterSelector,
+            )
 
             if (isNcceUnsupported) {
                 Card(
@@ -309,7 +259,7 @@ fun MaintenanceScreen(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "เครื่องรุ่นนี้ยังไม่รองรับคำสั่งล้างหัวผ่าน USB ในเวอร์ชันนี้",
+                                "ดูแลเครื่องจากปุ่มหน้าเครื่อง",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
@@ -323,7 +273,7 @@ fun MaintenanceScreen(
                         }
                     }
                 }
-            } else if (isSmartInstall && activePrinter != null) {
+            } else if (isSmartInstall && activePrinter?.hasPermission == true) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                     modifier = Modifier.fillMaxWidth(),
@@ -333,14 +283,14 @@ fun MaintenanceScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "เครื่อง HP LaserJet อยู่ในโหมด HP Smart Install (CD-ROM)",
+                            "สลับเครื่อง HP เป็นโหมดพิมพ์",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                         Text(
-                            "ต้องสลับพอร์ตจาก CD-ROM เป็นโหมดเครื่องพิมพ์ Class 7 ก่อนจึงจะอ่านสถานะ @PJL INFO STATUS หรือสั่งพิมพ์ได้",
-                            style = MaterialTheme.typography.bodySmall,
+                            "ตอนนี้เครื่องแสดงเป็นไดรฟ์ CD-ROM ให้สลับโหมดก่อนอ่านสถานะหรือสั่งพิมพ์",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                         Button(
@@ -357,21 +307,17 @@ fun MaintenanceScreen(
                 }
             }
 
-            // 1. Live Status & Ink / Toner Telemetry Card
-            LiveTelemetryCard(
-                canSendUsb = canSendUsb,
-                isLaser = isLaser,
-                isCaptStatus = isCaptStatus,
-                isBrotherPjl = isBrotherPjl,
-                jobState = jobState,
-                onRefreshStatus = {
-                    if (activePrinter != null && canSendUsb) {
+            if (canSendUsb) {
+                LiveTelemetryCard(
+                    isLaser = isLaser,
+                    jobState = jobState,
+                    onRefreshStatus = {
                         onRunMaintenance(activePrinter, MaintenanceAction.STATUS_REFRESH, InkGroup.ALL)
-                    }
-                },
-            )
+                    },
+                )
+            }
 
-            if (!isLaser && !isBrotherPjl) {
+            if (canSendUsb && !isLaser && !isBrotherPjl) {
                 // Deep Clean Cooldown & 24h Warning Banners
                 if (deepCleanRestRemainingSec > 0L) {
                     val mins = deepCleanRestRemainingSec / 60L
@@ -435,58 +381,63 @@ fun MaintenanceScreen(
                     }
                 }
 
-                // 2. Primary Head Maintenance Section + Compact Ink Group Row
                 Text(
                     "ดูแลหัวพิมพ์",
+                    modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
 
-                if (!isEpsonRemote) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        InkGroup.entries.forEach { group ->
-                            val shortLabel = when (group) {
-                                InkGroup.ALL -> "ทุกสี"
-                                InkGroup.BLACK -> "หมึกดำ"
-                                InkGroup.COLOR -> "หมึกสี"
-                            }
-                            FilterChip(
-                                selected = selectedInkGroup == group,
-                                onClick = { selectedInkGroup = group },
-                                label = { Text(shortLabel) },
-                            )
-                        }
-                    }
-                }
-
                 val nozzleSupported = CanonMaintenance.isActionSupported(MaintenanceAction.NOZZLE_CHECK, resolvedProtocol)
                 MaintenanceActionCard(
-                    title = "พิมพ์ลายเช็กหัวพิมพ์",
-                    subtitle = "ใช้ ~${MaintenanceAction.NOZZLE_CHECK.estimatedSeconds} วิ • ใส่ A4 1 แผ่นเพื่อตรวจเส้นหมึกขาด",
-                    buttonLabel = "พิมพ์ลายเช็กหัวพิมพ์",
+                    title = "ตรวจหัวพิมพ์",
+                    subtitle = "ใส่กระดาษ A4 1 แผ่น พิมพ์ลายทดสอบเพื่อดูว่าเส้นหมึกขาดหรือไม่ ใช้ประมาณ ${MaintenanceAction.NOZZLE_CHECK.estimatedSeconds} วินาที",
+                    buttonLabel = "พิมพ์ลายทดสอบ",
                     icon = Icons.Default.Print,
-                    enabled = canSendUsb && nozzleSupported,
+                    enabled = nozzleSupported,
                     prominent = true,
                     onClick = {
                         activePrinter?.let { onRunMaintenance(it, MaintenanceAction.NOZZLE_CHECK, InkGroup.ALL) }
                     },
                 )
 
+                if (!isEpsonRemote) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "กลุ่มหมึกสำหรับล้างหัวพิมพ์",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            InkGroup.entries.forEach { group ->
+                                val shortLabel = when (group) {
+                                    InkGroup.ALL -> "ทุกสี"
+                                    InkGroup.BLACK -> "หมึกดำ"
+                                    InkGroup.COLOR -> "หมึกสี"
+                                }
+                                FilterChip(
+                                    selected = selectedInkGroup == group,
+                                    onClick = { selectedInkGroup = group },
+                                    label = { Text(shortLabel) },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 val cleanRegularSupported = CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol)
                 MaintenanceActionCard(
                     title = "ล้างหัวพิมพ์ปกติ",
                     subtitle = if (isEpsonRemote) {
-                        "ใช้ ~1–2 นาที • ล้างหัวพิมพ์ทุกสี (BK/C/M/Y) • แก้เส้นขาดเล็กน้อย"
+                        "ใช้เมื่อเส้นขาดเล็กน้อย ล้างทุกสีในประมาณ 1–2 นาที"
                     } else {
-                        "ใช้ ~1 นาที • หมึก: ${selectedInkGroup.displayName} • แก้เส้นขาดเล็กน้อย"
+                        "ใช้เมื่อเส้นขาดเล็กน้อย ใช้เวลาประมาณ 1 นาที"
                     },
-                    buttonLabel = "ล้างหัวพิมพ์ปกติ",
+                    buttonLabel = "เริ่มล้างปกติ",
                     icon = Icons.Default.CleaningServices,
-                    enabled = canSendUsb && cleanRegularSupported,
-                    prominent = true,
+                    enabled = cleanRegularSupported,
                     onClick = {
                         activePrinter?.let { onRunMaintenance(it, MaintenanceAction.CLEAN_REGULAR, selectedInkGroup) }
                     },
@@ -498,16 +449,15 @@ fun MaintenanceScreen(
                     val secs = deepCleanRestRemainingSec % 60L
                     String.format(Locale.US, "พักหัวพิมพ์อีก %02d:%02d นาที", mins, secs)
                 } else {
-                    "ล้างหัวพิมพ์ขั้นลึก (~2.5 นาที)"
+                    "ตรวจสอบก่อนเริ่ม"
                 }
                 if (deepCleanSupported) {
                     MaintenanceActionCard(
                         title = "ล้างหัวพิมพ์ขั้นลึก",
-                        subtitle = "ใช้หมึกสูงมาก • ใช้เมื่อล้างปกติแล้วเส้นยังไม่ออก (มีระบบพัก 10 นาที)",
+                        subtitle = "ใช้เมื่อล้างปกติแล้วยังมีเส้นขาด ใช้หมึกมากและต้องพักหัวพิมพ์ 10 นาทีหลังล้าง",
                         buttonLabel = deepCleanButtonLabel,
                         icon = Icons.Default.WaterDrop,
-                        enabled = canSendUsb && deepCleanRestRemainingSec <= 0L,
-                        prominent = true,
+                        enabled = deepCleanRestRemainingSec <= 0L,
                         isWarning = true,
                         onClick = { showDeepCleanConfirm = true },
                     )
@@ -533,13 +483,13 @@ fun MaintenanceScreen(
                 val quietOnSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_ON, resolvedProtocol)
                 val quietOffSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_OFF, resolvedProtocol)
 
-                // 3. Secondary Paper Feed & Quiet Mode Section
                 Text(
                     when {
-                        isEpsonRemote -> "ปุ่มกดหน้าเครื่อง & คำแนะนำเพิ่มเติม"
-                        !quietOnSupported && !quietOffSupported -> "การป้อนกระดาษ & แผ่นรอง"
-                        else -> "การป้อนกระดาษ & โหมดเงียบ"
+                        isEpsonRemote -> "ดูแลจากปุ่มหน้าเครื่อง"
+                        !quietOnSupported && !quietOffSupported -> "การป้อนกระดาษและแผ่นรอง"
+                        else -> "การป้อนกระดาษและโหมดเงียบ"
                     },
+                    modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -631,7 +581,7 @@ fun MaintenanceScreen(
                                         )
                                     }
                                 }
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
@@ -640,9 +590,7 @@ fun MaintenanceScreen(
                                             activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_ON, InkGroup.ALL) }
                                         },
                                         enabled = canSendUsb && quietOnSupported,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Text("เปิดพิมพ์เงียบ")
                                     }
@@ -651,9 +599,7 @@ fun MaintenanceScreen(
                                             activePrinter?.let { onRunMaintenance(it, MaintenanceAction.QUIET_MODE_OFF, InkGroup.ALL) }
                                         },
                                         enabled = canSendUsb && quietOffSupported,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Text("ปิดพิมพ์เงียบ")
                                     }
@@ -662,7 +608,7 @@ fun MaintenanceScreen(
                         }
                     }
                 }
-            } else if (isBrotherPjl) {
+            } else if (canSendUsb && isBrotherPjl) {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -695,7 +641,7 @@ fun MaintenanceScreen(
                         }
                     }
                 }
-            } else {
+            } else if (canSendUsb && isLaser) {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -712,7 +658,7 @@ fun MaintenanceScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            "เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่จำเป็นต้องล้างหัวพิมพ์ — กดไอคอนรีเฟรชด้านบนเพื่อเช็กสถานะ ${if (isCaptStatus) "CAPT" else "PJL"} / โทนเนอร์",
+                            "ใช้เมนูอ่านสถานะล่าสุดเพื่อเช็กผงหมึกเครื่องเลเซอร์ (${if (isCaptStatus) "CAPT" else "PJL"})",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -720,57 +666,30 @@ fun MaintenanceScreen(
                 }
             }
 
-            // 4. Expandable Hardware Physical Button / Blink Code Guide
             ElevatedCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .bringIntoViewRequester(guideRequester),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { guideExpanded = !guideExpanded },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text(
-                                    when {
-                                        isLaser -> "คู่มือไฟสถานะ / โทนเนอร์เครื่องเลเซอร์"
-                                        isBrotherPjl -> "คู่มือปุ่มหน้าเครื่อง / ล้างหัวพิมพ์ Brother InkTank"
-                                        else -> "คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    guide.familyTitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = if (guideExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (guideExpanded) "ย่อคู่มือ" else "ขยายคู่มือ",
-                        )
-                    }
+                    MaintenanceDisclosure(
+                        title = when {
+                            isLaser -> "คู่มือไฟสถานะและผงหมึก"
+                            isBrotherPjl -> "คู่มือปุ่มล้างหัวพิมพ์ Brother"
+                            else -> "คู่มือปุ่มหน้าเครื่องและไฟเตือน"
+                        },
+                        subtitle = guide.familyTitle,
+                        icon = Icons.Default.Info,
+                        expanded = guideExpanded,
+                        onToggle = { guideExpanded = !guideExpanded },
+                    )
 
                     if (guideExpanded) {
                         Spacer(Modifier.height(10.dp))
                         if (activePrinter == null) {
                             Text(
-                                "เลือกดูคู่มือตามรุ่นเครื่อง:",
-                                style = MaterialTheme.typography.labelMedium,
+                                "เลือกรุ่นเครื่องพิมพ์",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             FlowRow(
@@ -903,13 +822,13 @@ fun MaintenanceScreen(
                                 if (idx > 0) HorizontalDivider()
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        "${entry.codeOrSignal} — ${entry.title}",
+                                        "${entry.codeOrSignal} · ${entry.title}",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         entry.stepsThai,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
@@ -919,107 +838,74 @@ fun MaintenanceScreen(
                 }
             }
 
-            // 5. Collapsible Advanced Protocol Settings (collapsed by default)
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { advancedProtocolExpanded = !advancedProtocolExpanded },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text(
-                                    "ตั้งค่าขั้นสูง (โหมดคำสั่ง USB)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+            if (canSendUsb) {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        MaintenanceDisclosure(
+                            title = "ตั้งค่าคำสั่ง USB ขั้นสูง",
+                            subtitle = if (selectedProtocol == MaintenanceProtocol.AUTO) {
+                                "อัตโนมัติ · ${resolvedProtocol.displayName}"
+                            } else {
+                                "กำหนดเอง · ${resolvedProtocol.displayName}"
+                            },
+                            icon = Icons.Default.Tune,
+                            expanded = advancedProtocolExpanded,
+                            onToggle = { advancedProtocolExpanded = !advancedProtocolExpanded },
+                        )
+
+                        if (advancedProtocolExpanded) {
+                            Spacer(Modifier.height(10.dp))
+                            val protocolChoices = when (activePrinter.effectiveProfile.protocolFamily) {
+                                PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.HP_PJL,
                                 )
-                                Text(
-                                    if (selectedProtocol == MaintenanceProtocol.AUTO) {
-                                        "อัตโนมัติ (แนะนำ): ${resolvedProtocol.displayName}"
-                                    } else {
-                                        "กำหนดเอง: ${resolvedProtocol.displayName}"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                PrinterProtocolFamily.BROTHER_BRLASER,
+                                PrinterProtocolFamily.SAMSUNG_QPDL,
+                                PrinterProtocolFamily.GENERIC_PCL5E,
+                                -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.LASER_PJL,
+                                )
+                                PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+                                PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
+                                -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.BROTHER_PJL,
+                                )
+                                PrinterProtocolFamily.CANON_CAPT -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.CANON_CAPT_STATUS,
+                                )
+                                PrinterProtocolFamily.EPSON_ESCPR -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.EPSON_REMOTE,
+                                )
+                                PrinterProtocolFamily.CANON_IVEC_PWG -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.IVEC_XML_V2,
+                                    MaintenanceProtocol.IVEC_XML,
+                                )
+                                PrinterProtocolFamily.CANON_BJRASTER3 -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.IVEC_XML,
+                                    MaintenanceProtocol.BJL_CLASSIC,
                                 )
                             }
-                        }
-                        Icon(
-                            imageVector = if (advancedProtocolExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (advancedProtocolExpanded) "ย่อ" else "ขยาย",
-                        )
-                    }
-
-                    if (advancedProtocolExpanded) {
-                        Spacer(Modifier.height(10.dp))
-                        val protocolChoices = when (activePrinter?.effectiveProfile?.protocolFamily) {
-                            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.HP_PJL,
-                            )
-                            PrinterProtocolFamily.BROTHER_BRLASER,
-                            PrinterProtocolFamily.SAMSUNG_QPDL,
-                            PrinterProtocolFamily.GENERIC_PCL5E,
-                            -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.LASER_PJL,
-                            )
-                            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
-                            PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
-                            -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.BROTHER_PJL,
-                            )
-                            PrinterProtocolFamily.CANON_CAPT -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.CANON_CAPT_STATUS,
-                            )
-                            PrinterProtocolFamily.EPSON_ESCPR -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.EPSON_REMOTE,
-                            )
-                            PrinterProtocolFamily.CANON_IVEC_PWG -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.IVEC_XML_V2,
-                                MaintenanceProtocol.IVEC_XML,
-                            )
-                            PrinterProtocolFamily.CANON_BJRASTER3,
-                            null,
-                            -> listOf(
-                                MaintenanceProtocol.AUTO,
-                                MaintenanceProtocol.IVEC_XML,
-                                MaintenanceProtocol.BJL_CLASSIC,
-                            )
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            protocolChoices.forEach { protocol ->
-                                FilterChip(
-                                    selected = selectedProtocol == protocol,
-                                    onClick = {
-                                        if (activePrinter != null) {
-                                            onSelectProtocol(activePrinter, protocol)
-                                        }
-                                    },
-                                    enabled = canSendUsb,
-                                    label = { Text(protocol.displayName) },
-                                )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                protocolChoices.forEach { protocol ->
+                                    FilterChip(
+                                        selected = selectedProtocol == protocol,
+                                        onClick = { onSelectProtocol(activePrinter, protocol) },
+                                        label = { Text(protocol.displayName) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 6. Recent Maintenance History (2 items + View All toggle)
             MaintenanceHistoryCard(
                 history = maintenanceHistory,
                 expanded = historyExpanded,
@@ -1032,11 +918,118 @@ fun MaintenanceScreen(
 }
 
 @Composable
+private fun MaintenanceConnectionCard(
+    printer: ConnectedPrinterUi?,
+    isUnsupported: Boolean,
+    isSmartInstall: Boolean,
+    onOpenPrinterSelector: () -> Unit,
+) {
+    val title = printer?.detected?.modelName ?: "ยังไม่ได้เชื่อมต่อเครื่องพิมพ์"
+    val description = when {
+        printer == null -> "ต่อเครื่องผ่านสาย USB OTG เพื่ออ่านสถานะและส่งคำสั่ง หรือเปิดคู่มือตามรุ่นด้านล่างได้ทันที"
+        isUnsupported -> "ใช้คู่มือปุ่มหน้าเครื่องด้านล่าง"
+        !printer.hasPermission -> "อนุญาตให้แอปใช้ USB เพื่ออ่านสถานะและดูแลเครื่อง"
+        isSmartInstall -> "เชื่อมต่อ USB แล้ว รอสลับโหมด HP Smart Install"
+        else -> "เชื่อมต่อผ่าน USB"
+    }
+    val needsConnection = printer == null || !printer.hasPermission
+    val actionLabel = when {
+        printer == null -> "เชื่อมต่อเครื่องพิมพ์"
+        !printer.hasPermission -> "ไปหน้าอนุญาต USB"
+        else -> "เลือกเครื่องพิมพ์"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Usb, contentDescription = null, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        title,
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (needsConnection) {
+                Button(
+                    onClick = onOpenPrinterSelector,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(actionLabel)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onOpenPrinterSelector,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(actionLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaintenanceDisclosure(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = if (expanded) "ย่อ" else "ขยาย", onClick = onToggle)
+            .semantics {
+                heading()
+                stateDescription = if (expanded) "ขยายแล้ว" else "ย่ออยู่"
+            }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(
+            if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+        )
+    }
+}
+
+@Composable
 private fun LiveTelemetryCard(
-    canSendUsb: Boolean,
     isLaser: Boolean,
-    isCaptStatus: Boolean = false,
-    isBrotherPjl: Boolean = false,
     jobState: ActivePrintJobState,
     onRefreshStatus: () -> Unit,
 ) {
@@ -1047,41 +1040,17 @@ private fun LiveTelemetryCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    when {
-                        isLaser -> "สถานะเครื่อง & โทนเนอร์ (${if (isCaptStatus) "CAPT" else "PJL"})"
-                        isBrotherPjl -> "สถานะเครื่อง Brother InkTank (PJL)"
-                        else -> "สถานะเครื่อง & ระดับหมึกสด"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                IconButton(
-                    onClick = onRefreshStatus,
-                    enabled = canSendUsb,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = "อ่านสถานะล่าสุด",
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
+            Text(
+                if (isLaser) "สถานะเครื่องและผงหมึก" else "สถานะเครื่องและระดับหมึก",
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
 
             if (status == null) {
                 Text(
-                    when {
-                        isLaser -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะเครื่องและผงหมึกจากเครื่องพิมพ์เลเซอร์"
-                        isBrotherPjl -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะล่าสุดจาก Brother InkTank ผ่าน USB PJL"
-                        else -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านระดับหมึกและสถานะล่าสุดจากเครื่องพิมพ์"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
+                    "ยังไม่มีข้อมูลสถานะจากเครื่องพิมพ์",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -1149,6 +1118,14 @@ private fun LiveTelemetryCard(
                     }
                 }
             }
+            FilledTonalButton(
+                onClick = onRefreshStatus,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("อ่านสถานะล่าสุด")
+            }
         }
     }
 }
@@ -1158,7 +1135,7 @@ private fun MaintenanceActionCard(
     title: String,
     subtitle: String,
     buttonLabel: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     enabled: Boolean,
     prominent: Boolean = false,
     isWarning: Boolean = false,
@@ -1199,10 +1176,10 @@ private fun MaintenanceActionCard(
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
                         subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1333,29 +1310,25 @@ private fun MaintenanceHistoryCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .let { base -> if (history.size > 2) base.clickable(onClick = onToggle) else base },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            if (history.size > 2) {
+                MaintenanceDisclosure(
+                    title = "ประวัติการดูแลเครื่อง",
+                    subtitle = if (expanded) "${history.size} รายการ" else "แสดง 2 จาก ${history.size} รายการ",
+                    icon = Icons.Default.History,
+                    expanded = expanded,
+                    onToggle = onToggle,
+                )
+            } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
-                        "ประวัติการบำรุงรักษา (${history.size})",
-                        style = MaterialTheme.typography.titleSmall,
+                        "ประวัติการดูแลเครื่อง",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                if (history.size > 2) {
-                    Text(
-                        text = if (expanded) "ย่อ" else "ดูทั้งหมด",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

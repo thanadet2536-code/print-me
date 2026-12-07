@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -36,7 +37,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
 import io.printme.app.ui.HomeScreen
 import io.printme.app.ui.IdCardScreen
@@ -89,8 +95,9 @@ class MainActivity : ComponentActivity() {
 
                 val activePrinter = viewModel.resolveActivePrinter(printers)
 
-                var showUpdateDialog by remember { mutableStateOf(false) }
+                var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
                 var pendingActionAfterNotif by remember { mutableStateOf<(() -> Unit)?>(null) }
+                val screenState = rememberSaveableStateHolder()
 
                 val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) viewModel.selectPdfUri(uri)
@@ -156,7 +163,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     bottomBar = {
                         if (effectiveScreen == AppScreen.HOME) {
-                            NavigationBar {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                                 NavigationBarItem(
                                     selected = activeTab == AppTab.PRINT,
                                     onClick = { viewModel.selectTab(AppTab.PRINT) },
@@ -171,6 +178,9 @@ class MainActivity : ComponentActivity() {
                                             badge = {
                                                 if (hasMaintAlert) {
                                                     Badge(
+                                                        modifier = Modifier.semantics {
+                                                            contentDescription = "มีการแจ้งเตือนการบำรุงรักษา"
+                                                        },
                                                         containerColor = if (jobState.latestStatus?.isAbsorberWarning == true) {
                                                             PrintMeStatusColors.ErrorRed
                                                         } else {
@@ -192,7 +202,11 @@ class MainActivity : ComponentActivity() {
                                         BadgedBox(
                                             badge = {
                                                 if (hasSettingsBadge) {
-                                                    Badge()
+                                                    Badge(
+                                                        modifier = Modifier.semantics {
+                                                            contentDescription = "มีการตั้งค่าที่ควรตรวจสอบ"
+                                                        },
+                                                    )
                                                 }
                                             },
                                         ) {
@@ -263,7 +277,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenPrintSettings = viewModel::openAndroidPrintSettings,
                                 )
                             }
-                            AppScreen.ID_CARD -> {
+                            AppScreen.ID_CARD -> screenState.SaveableStateProvider("id_card_${tab.name}") {
                                 IdCardScreen(
                                     frontUri = idCardFrontUri,
                                     backUri = idCardBackUri,
@@ -273,7 +287,7 @@ class MainActivity : ComponentActivity() {
                                     onBack = viewModel::navigateHome,
                                 )
                             }
-                            AppScreen.HOME, AppScreen.MAINTENANCE -> {
+                            AppScreen.HOME, AppScreen.MAINTENANCE -> screenState.SaveableStateProvider("tab_${tab.name}") {
                                 val tabContentPadding = PaddingValues(bottom = rootPadding.calculateBottomPadding())
                                 when (tab) {
                                     AppTab.PRINT -> {

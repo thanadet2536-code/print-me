@@ -4,16 +4,30 @@ package io.printme.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -31,6 +45,7 @@ fun DiagnosticsDialog(
     onDismiss: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
+    var showTechnicalDetails by rememberSaveable(printer.deviceKey) { mutableStateOf(false) }
     val resolvedProtocol = CanonMaintenance.resolveProtocol(
         profile = printer.effectiveProfile,
         productId = printer.device.productId,
@@ -84,9 +99,12 @@ fun DiagnosticsDialog(
         }
     }
 
+    var hasCopied by rememberSaveable(diagText) { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ข้อมูล USB Diagnostics") },
+        icon = { Icon(Icons.Default.Usb, contentDescription = null) },
+        title = { Text("วินิจฉัยการเชื่อมต่อ USB") },
         text = {
             Column(
                 modifier = Modifier
@@ -94,24 +112,62 @@ fun DiagnosticsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            printer.detected.modelName,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            if (printer.hasPermission) "อนุญาตให้ใช้ USB แล้ว" else "รออนุญาตให้แอปใช้ USB",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            latestStatus?.humanMessage ?: "ยังไม่มีข้อมูลสถานะเครื่องพิมพ์",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Text(
-                    text = "⚠️ คำเตือนความเป็นส่วนตัว: ข้อมูลด้านล่างมีเฉพาะสเปกเครื่องพิมพ์และสถานะเครื่อง (ไม่มีไฟล์เอกสารส่วนตัว)",
+                    "รายงานอาจมีหมายเลขประจำเครื่องพิมพ์และสถานะเครื่อง",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SelectionContainer {
-                    Text(
-                        text = diagText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
+                TextButton(
+                    onClick = { showTechnicalDetails = !showTechnicalDetails },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(if (showTechnicalDetails) "ซ่อนข้อมูลทางเทคนิค" else "ดูข้อมูลทางเทคนิค")
+                }
+                if (showTechnicalDetails) {
+                    SelectionContainer {
+                        Text(
+                            text = diagText,
+                            modifier = Modifier.fillMaxWidth().padding(8.dp),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 clipboard.setText(AnnotatedString(diagText))
+                hasCopied = true
             }) {
-                Text("คัดลอก")
+                Text(
+                    if (hasCopied) "คัดลอกรายงานแล้ว" else "คัดลอกรายงาน",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         },
         dismissButton = {
