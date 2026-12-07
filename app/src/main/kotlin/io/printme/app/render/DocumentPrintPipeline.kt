@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
+import io.printme.canonbjl.BrLaserEncoder
 import io.printme.canonbjl.CanonBjlEncoder
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.EpsonEscprEncoder
@@ -23,8 +24,10 @@ import io.printme.canonbjl.HpZjStreamEncoder
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PageRangeParser
 import io.printme.canonbjl.PageRasterEncoder
+import io.printme.canonbjl.Pcl5eMonoEncoder
 import io.printme.canonbjl.PrintOptions
 import io.printme.canonbjl.PrinterProtocolFamily
+import io.printme.canonbjl.SamsungQpdlEncoder
 import io.printme.canonbjl.ScaleMode
 import io.printme.canonbjl.TestPagePattern
 import java.io.File
@@ -263,6 +266,21 @@ object DocumentPrintPipeline {
         totalPagesHint: Int = 0,
     ): PageRasterEncoder = when (profile.protocolFamily) {
         PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpZjStreamEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.BROTHER_BRLASER -> BrLaserEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.SAMSUNG_QPDL -> SamsungQpdlEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.GENERIC_PCL5E -> Pcl5eMonoEncoder(
             out = out,
             paperSize = options.paperSize,
             printMode = options.printMode,

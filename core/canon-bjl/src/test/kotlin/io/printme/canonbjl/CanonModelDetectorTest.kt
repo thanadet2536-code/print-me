@@ -144,4 +144,174 @@ class CanonModelDetectorTest {
         assertTrue(genericEpson.supportsEscpr)
         assertFalse(genericEpson.supportsZjStream)
     }
+
+    @Test
+    fun detectsFujiXeroxP115bAndP255() {
+        for (mdl in listOf(
+            "DocuPrint P115 b",
+            "Fuji Xerox DocuPrint M115 w",
+            "DocuPrint P225 d",
+            "FX DocuPrint P265 dw",
+        )) {
+            val detected = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.FUJI_XEROX_VENDOR_ID,
+                productId = 0x0138,
+                deviceId = "MFG:FUJI XEROX;MDL:$mdl;CMD:PJL,HBP;CLS:PRINTER;",
+            )
+            assertEquals("Expected FUJI_XEROX_P115B for $mdl", CanonModelProfile.FUJI_XEROX_P115B, detected.profile)
+            assertEquals(PrinterProtocolFamily.BROTHER_BRLASER, detected.profile.protocolFamily)
+            assertTrue(detected.supportsBrLaser)
+            assertFalse(detected.profile.supportsColor)
+            assertFalse(detected.profile.supportsQuietMode)
+            assertFalse(detected.profile.defaultSafeBottomMargin)
+        }
+
+        val fxCmdFallback = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.FUJI_XEROX_VENDOR_ID,
+            productId = 0x0199,
+            deviceId = "MFG:FX;MDL:Laser Printer;CMD:PJL,XL2HB;",
+        )
+        assertEquals(CanonModelProfile.FUJI_XEROX_P115B, fxCmdFallback.profile)
+        assertTrue(fxCmdFallback.supportsBrLaser)
+
+        val p255 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.FUJI_XEROX_VENDOR_ID,
+            productId = 0x0150,
+            deviceId = "MFG:FUJI XEROX;MDL:DocuPrint P255 d;CMD:PCL5E,PJL;",
+        )
+        assertEquals(CanonModelProfile.PCL5E_LASER, p255.profile)
+        assertEquals(PrinterProtocolFamily.GENERIC_PCL5E, p255.profile.protocolFamily)
+        assertTrue(p255.supportsPcl5e)
+    }
+
+    @Test
+    fun detectsBrotherLaserAndRejectsBrotherInkTank() {
+        for ((pid, mdl) in listOf(
+            0x0064 to "HL-L2320D series",
+            0x0062 to "HL-1110 series",
+            0x006A to "HL-1210W series",
+            0x0320 to "DCP-1510 series",
+            0x0322 to "DCP-L2540DW series",
+        )) {
+            val byPid = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals("Expected BROTHER_LASER for PID 0x${pid.toString(16)}", CanonModelProfile.BROTHER_LASER, byPid.profile)
+            assertEquals("Brother", byPid.manufacturer)
+            assertTrue(byPid.supportsBrLaser)
+
+            val byMdl = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+                productId = 0x0999,
+                deviceId = "MFG:Brother;MDL:$mdl;CMD:PJL,HBP;CLS:PRINTER;",
+            )
+            assertEquals("Expected BROTHER_LASER for $mdl", CanonModelProfile.BROTHER_LASER, byMdl.profile)
+            assertEquals(PrinterProtocolFamily.BROTHER_BRLASER, byMdl.profile.protocolFamily)
+            assertTrue(byMdl.supportsBrLaser)
+            assertFalse(byMdl.profile.supportsColor)
+        }
+
+        val inkTankDcpT420w = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+            productId = 0x0482,
+            deviceId = "MFG:Brother;MDL:DCP-T420W;CMD:HBP;CLS:PRINTER;",
+        )
+        assertFalse(
+            "Brother InkTank DCP-T420W must NOT match BROTHER_LASER",
+            inkTankDcpT420w.profile == CanonModelProfile.BROTHER_LASER,
+        )
+        assertFalse(
+            "Brother InkTank DCP-T420W must NOT match BROTHER_BRLASER protocol",
+            inkTankDcpT420w.profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER,
+        )
+        assertFalse(inkTankDcpT420w.supportsBrLaser)
+    }
+
+    @Test
+    fun detectsHp107aAndSamsungQpdlPrinters() {
+        val hp107aByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0xE82A,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL, hp107aByPid.profile)
+        assertEquals(PrinterProtocolFamily.SAMSUNG_QPDL, hp107aByPid.profile.protocolFamily)
+        assertEquals("HP", hp107aByPid.manufacturer)
+        assertTrue(hp107aByPid.supportsQpdl)
+        assertFalse(hp107aByPid.profile.supportsColor)
+
+        val mfp135a = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x9991,
+            deviceId = "MFG:HP;MDL:HP Laser MFP 135a;CMD:SPL,PJL;",
+        )
+        assertEquals(CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL, mfp135a.profile)
+        assertTrue(mfp135a.supportsQpdl)
+
+        val ml2165ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.SAMSUNG_VENDOR_ID,
+            productId = 0x3321,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL, ml2165ByPid.profile)
+        assertEquals("Samsung", ml2165ByPid.manufacturer)
+        assertTrue(ml2165ByPid.supportsQpdl)
+
+        val m2020 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.SAMSUNG_VENDOR_ID,
+            productId = 0x3469,
+            deviceId = "MFG:Samsung;MDL:M2020 Series;CMD:QPDL;CLS:PRINTER;",
+        )
+        assertEquals(CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL, m2020.profile)
+        assertTrue(m2020.supportsQpdl)
+    }
+
+    @Test
+    fun detectsPcl5eOfficeLasersAndExpandedEpsonLSeries() {
+        val kyoceraByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.KYOCERA_VENDOR_ID,
+            productId = 0x069B,
+            deviceId = "MFG:Kyocera;MDL:ECOSYS P2040dn;CMD:PCL5E,PCLXL,PJL;",
+        )
+        assertEquals(CanonModelProfile.PCL5E_LASER, kyoceraByPid.profile)
+        assertEquals(PrinterProtocolFamily.GENERIC_PCL5E, kyoceraByPid.profile.protocolFamily)
+        assertTrue(kyoceraByPid.supportsPcl5e)
+
+        val hpP2055 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x2C17,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet P2055dn;CMD:PCL5,PJL;",
+        )
+        assertEquals(CanonModelProfile.PCL5E_LASER, hpP2055.profile)
+        assertTrue(hpP2055.supportsPcl5e)
+
+        val ricohSp = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.RICOH_VENDOR_ID,
+            productId = 0x0456,
+            deviceId = "MFG:RICOH;MDL:RICOH SP 230DNw;CMD:PCL5E;",
+        )
+        assertEquals(CanonModelProfile.PCL5E_LASER, ricohSp.profile)
+        assertTrue(ricohSp.supportsPcl5e)
+
+        for (mdl in listOf("L120 Series", "L220 Series", "L360 Series", "L3210 Series")) {
+            val epson = CanonModelDetector.detect(
+                vendorId = 0,
+                productId = 0,
+                deviceId = "MFG:EPSON;MDL:$mdl;CMD:ESCPR1;",
+            )
+            assertEquals("Expected EPSON_ECOTANK_L3210 for $mdl", CanonModelProfile.EPSON_ECOTANK_L3210, epson.profile)
+            assertTrue(epson.supportsEscpr)
+        }
+
+        val l120ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+            productId = 0x08D1,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.EPSON_ECOTANK_L3210, l120ByPid.profile)
+        assertEquals("Epson", l120ByPid.manufacturer)
+        assertTrue(l120ByPid.supportsEscpr)
+    }
 }

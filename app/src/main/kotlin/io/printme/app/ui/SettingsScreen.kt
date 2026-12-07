@@ -77,6 +77,7 @@ import io.printme.canonbjl.MaintenanceProtocol
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -422,6 +423,9 @@ fun SettingsScreen(
                         }
                     }
 
+                    val protocolFamily = activePrinter?.effectiveProfile?.protocolFamily
+                    val isEpsonEscpr = protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
+                    val isHpZjStream = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("คุณภาพเริ่มต้น", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,7 +436,15 @@ fun SettingsScreen(
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 300))
                                     }
                                 },
-                                label = { Text(if (supportsColor) "เร็ว 300 DPI" else "ประหยัดผงหมึก (EconoMode)") },
+                                label = {
+                                    Text(
+                                        when {
+                                            !supportsColor -> "ประหยัดผงหมึก (EconoMode)"
+                                            isEpsonEscpr -> "มาตรฐาน (360 DPI)"
+                                            else -> "เร็ว 300 DPI"
+                                        },
+                                    )
+                                },
                             )
                             FilterChip(
                                 selected = options.printMode.dpi >= 600,
@@ -441,7 +453,15 @@ fun SettingsScreen(
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 600))
                                     }
                                 },
-                                label = { Text(if (supportsColor) "คมชัด 600 DPI" else "คมชัด (FastRes 1200)") },
+                                label = {
+                                    Text(
+                                        when {
+                                            !supportsColor -> if (isHpZjStream) "คมชัด (FastRes 1200)" else "คมชัด (600 DPI)"
+                                            isEpsonEscpr -> "ละเอียดสูง (High Quality)"
+                                            else -> "คมชัด 600 DPI"
+                                        },
+                                    )
+                                },
                             )
                         }
                     }

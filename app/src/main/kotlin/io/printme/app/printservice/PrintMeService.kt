@@ -493,9 +493,14 @@ class PrintMeService : PrintService() {
 
             when {
                 !profile.supportsColor -> {
+                    val highResLabel = if (profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+                        "600 DPI (FastRes 1200)"
+                    } else {
+                        "600 DPI (คมชัด)"
+                    }
                     capsBuilder
                         .addResolution(PrintAttributes.Resolution("300", "ประหยัดผงหมึก (EconoMode)", 300, 300), false)
-                        .addResolution(PrintAttributes.Resolution("600", "600 DPI (FastRes 1200)", 600, 600), true)
+                        .addResolution(PrintAttributes.Resolution("600", highResLabel, 600, 600), true)
                         .setColorModes(
                             PrintAttributes.COLOR_MODE_MONOCHROME,
                             PrintAttributes.COLOR_MODE_MONOCHROME,

@@ -13,7 +13,9 @@ object HpPjlCommands {
  * Reassembles chunked USB bulk-IN PJL responses terminated by Form Feed (`0x0C`)
  * and parses them via [HpPjlStatusParser].
  */
-class HpPjlStatusFeed {
+class HpPjlStatusFeed(
+    private val tonerLabel: String = "HP 79A (CF279A)",
+) {
     private val buffer = StringBuilder()
 
     fun feed(bytes: ByteArray, length: Int = bytes.size): List<CanonPrinterStatus> {
@@ -29,7 +31,7 @@ class HpPjlStatusFeed {
             if (ffIdx == -1) break
             val block = buffer.substring(0, ffIdx)
             buffer.delete(0, ffIdx + 1)
-            HpPjlStatusParser.parse(block)?.let(out::add)
+            HpPjlStatusParser.parse(block, tonerLabel)?.let(out::add)
         }
         // Fallback when a device omits trailing FF after a complete multi-line PJL status stanza
         val cur = buffer.toString()
@@ -40,7 +42,7 @@ class HpPjlStatusFeed {
                 Regex("""@PJL\s+USTATUS\s+JOB\s+(?:START|END|CANCELED)""", RegexOption.IGNORE_CASE).containsMatchIn(cur)
             if (hasTerminalField) {
                 buffer.clear()
-                HpPjlStatusParser.parse(cur)?.let(out::add)
+                HpPjlStatusParser.parse(cur, tonerLabel)?.let(out::add)
             }
         }
         return out
@@ -50,7 +52,7 @@ class HpPjlStatusFeed {
         if (buffer.isEmpty()) return emptyList()
         val block = buffer.toString()
         buffer.clear()
-        return listOfNotNull(HpPjlStatusParser.parse(block))
+        return listOfNotNull(HpPjlStatusParser.parse(block, tonerLabel))
     }
 
     fun reset() {
@@ -66,7 +68,10 @@ object HpPjlStatusParser {
     private val RESULT_REGEX = Regex("""(?im)^RESULT\s*=\s*([^\r\n]+)""")
     private val HEADER_REGEX = Regex("""(?im)^@PJL\s+(INFO\s+STATUS|USTATUS\s+\w+(?:\s+\w+)?)""")
 
-    fun parse(rawBlock: String): CanonPrinterStatus? {
+    fun parse(
+        rawBlock: String,
+        tonerLabel: String = "HP 79A (CF279A)",
+    ): CanonPrinterStatus? {
         val trimmed = rawBlock.trim()
         if (!trimmed.contains("@PJL", ignoreCase = true) && !CODE_REGEX.containsMatchIn(trimmed)) {
             return null
@@ -172,32 +177,32 @@ object HpPjlStatusParser {
 
         val (human, hint) = when {
             isJam -> (
-                "กระดาษติดในเครื่องพิมพ์ HP (${codeStr ?: "JAM"})"
-            ) to "เปิดฝาบน ถอดตลับโทนเนอร์ HP 79A ออกก่อน แล้วค่อยๆ ดึงกระดาษที่ติดค้างออก (ระวังชุดทำความร้อนยังร้อนอยู่) จากนั้นใส่ตลับและปิดฝาให้สนิท"
+                "กระดาษติดในเครื่องพิมพ์ (${codeStr ?: "JAM"})"
+            ) to "เปิดฝาบน ถอดตลับโทนเนอร์ $tonerLabel ออกก่อน แล้วค่อยๆ ดึงกระดาษที่ติดค้างออก (ระวังชุดทำความร้อนยังร้อนอยู่) จากนั้นใส่ตลับและปิดฝาให้สนิท"
 
             isCoverOpen -> (
                 "ฝาบนเครื่องพิมพ์เปิดอยู่ (${codeStr ?: "DOOR OPEN"})"
-            ) to "ปิดฝาครอบด้านบนของ HP LaserJet Pro ให้สนิทจนไฟ Ready ติดนิ่ง"
+            ) to "ปิดฝาครอบด้านบนของเครื่องพิมพ์เลเซอร์ให้สนิทจนไฟ Ready ติดนิ่ง"
 
             isPaperOut -> (
                 "กระดาษหมด / รอป้อนกระดาษ (${codeStr ?: "PAPER OUT"})"
             ) to "ใส่กระดาษขนาดที่ต้องการลงในถาดป้อนด้านหน้าให้ชิดตัวนำกระดาษ จากนั้นเครื่องจะดูดกระดาษพิมพ์ต่ออัตโนมัติ"
 
             isMissingCartridge -> (
-                "ไม่พบตลับโทนเนอร์ HP 79A (${codeStr ?: "NO CARTRIDGE"})"
-            ) to "เปิดฝาบน ถอดและใส่ตลับผงหมึก HP 79A (CF279A) กลับให้เข้าล็อกแน่น แล้วปิดฝาเครื่อง"
+                "ไม่พบตลับโทนเนอร์ $tonerLabel (${codeStr ?: "NO CARTRIDGE"})"
+            ) to "เปิดฝาบน ถอดและใส่ตลับผงหมึก $tonerLabel กลับให้เข้าล็อกแน่น แล้วปิดฝาเครื่อง"
 
             isTonerLow -> (
                 "ผงหมึกโทนเนอร์ใกล้หมด (${codeStr ?: "TONER LOW"})"
-            ) to "ผงหมึก HP 79A (CF279A) เหลือน้อย — สามารถนำตลับมาเขย่าเบาๆ แนวนอนเพื่อใช้งานต่อชั่วคราว และควรเตรียมตลับสำรอง"
+            ) to "ผงหมึก $tonerLabel เหลือน้อย — สามารถนำตลับมาเขย่าเบาๆ แนวนอนเพื่อใช้งานต่อชั่วคราว และควรเตรียมตลับสำรอง"
 
             isHardwareError -> (
-                "เครื่องพิมพ์ HP แจ้งข้อผิดพลาด (${codeStr ?: display.ifBlank { "ERROR" }})"
-            ) to "ปิดสวิตช์เครื่องพิมพ์ HP รอ 30 วินาที แล้วเปิดใหม่ หากยังไม่หายให้ตรวจชุดทำความร้อนและตลับโทนเนอร์"
+                "เครื่องพิมพ์เลเซอร์แจ้งข้อผิดพลาด (${codeStr ?: display.ifBlank { "ERROR" }})"
+            ) to "ปิดสวิตช์เครื่องพิมพ์รอ 30 วินาที แล้วเปิดใหม่ หากยังไม่หายให้ตรวจชุดทำความร้อนและตลับโทนเนอร์"
 
-            isWarming -> "เครื่องพิมพ์ HP กำลังอุ่นเครื่อง / เตรียมพร้อม (${codeStr ?: display.ifBlank { "WARMING" }})" to null
+            isWarming -> "เครื่องพิมพ์กำลังอุ่นเครื่อง / เตรียมพร้อม (${codeStr ?: display.ifBlank { "WARMING" }})" to null
 
-            isBusy -> "เครื่องพิมพ์ HP กำลังประมวลผล / พิมพ์งาน (${codeStr ?: display.ifBlank { "BUSY" }})" to null
+            isBusy -> "เครื่องพิมพ์กำลังประมวลผล / พิมพ์งาน (${codeStr ?: display.ifBlank { "BUSY" }})" to null
 
             code == 10001 || displayUpper == "READY" || onlineStr == "TRUE" ->
                 "พร้อมพิมพ์ (Ready)" to null

@@ -8,6 +8,7 @@ enum class MaintenanceProtocol(val id: String, val displayName: String) {
     IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
     BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
     HP_PJL("hp_pjl", "HP PJL (LaserJet Pro M12a / M12w / P1102)"),
+    LASER_PJL("laser_pjl", "PJL มาตรฐาน (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e)"),
     EPSON_REMOTE("epson_remote", "Epson Remote Mode (EcoTank L3210 / L3110 / L3250)"),
     ;
 
@@ -68,7 +69,7 @@ data class HardwareMaintenanceGuide(
 
 /**
  * Dual-protocol Canon maintenance command builder (`IVEC_XML` / `cmdtocanonij3` and
- * `BJL_CLASSIC` / `cmdtocanonij2`), HP PJL status polling (`HP_PJL`),
+ * `BJL_CLASSIC` / `cmdtocanonij2`), laser PJL status polling (`HP_PJL` / `LASER_PJL`),
  * Epson Remote Mode (`EPSON_REMOTE`), plus Thai hardware cheat sheets.
  */
 object CanonMaintenance {
@@ -78,7 +79,10 @@ object CanonMaintenance {
     private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
     private val NCCE_MODEL_REGEX = Regex("G[1234]0[267]0|TS3[34]\\d\\d|TR4[56]\\d\\d", RegexOption.IGNORE_CASE)
     private val HP_LASER_REGEX = Regex("LASERJET.*(?:M12|P1102|P1566|P1606)", RegexOption.IGNORE_CASE)
-    private val EPSON_ECOTANK_REGEX = Regex("ECOTANK|EPSON.*L\\d{4}|\\b(?:L111\\d|L12[15]\\d|L31[0156]\\d|L32[0156]\\d|L35[56]\\d|L41[56]\\d|L426\\d|L519\\d|L529\\d|ET-[1234]\\d{3})\\b", RegexOption.IGNORE_CASE)
+    private val EPSON_ECOTANK_REGEX = Regex(
+        "ECOTANK|EPSON.*L\\d{3,4}|\\b(?:L(?:120|130|200|210|220|310|36[05]|38[05]|405|455|565)|L111\\d|L12[15]\\d|L31[0156]\\d|L32[0156]\\d|L35[56]\\d|L41[56]\\d|L426\\d|L519\\d|L529\\d|ET-[1234]\\d{3})\\b",
+        RegexOption.IGNORE_CASE,
+    )
     private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
 
     fun isUnsupportedNcceModel(detected: DetectedPrinterInfo): Boolean {
@@ -93,7 +97,9 @@ object CanonMaintenance {
         action: MaintenanceAction,
         resolvedProtocol: MaintenanceProtocol,
     ): Boolean {
-        if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
+        if (resolvedProtocol == MaintenanceProtocol.HP_PJL ||
+            resolvedProtocol == MaintenanceProtocol.LASER_PJL
+        ) {
             return action == MaintenanceAction.STATUS_REFRESH
         }
         if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
@@ -117,6 +123,9 @@ object CanonMaintenance {
         if (isActionSupported(action, resolvedProtocol)) return null
         if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
             return "เครื่องพิมพ์ HP LaserJet Pro M12a/M12w ใช้ผงหมึกเลเซอร์ (HP 79A / CF279A) จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ HP PJL และดูคู่มือแก้ไขปัญหาด้านล่าง"
+        }
+        if (resolvedProtocol == MaintenanceProtocol.LASER_PJL) {
+            return "เครื่องพิมพ์เลเซอร์ขาวดำ (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e) ใช้ผงหมึกแห้ง จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ PJL และดูคู่มือไฟ LED / แก้กระดาษติดด้านล่าง"
         }
         if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
             val epsonHint = when (action) {
@@ -148,6 +157,12 @@ object CanonMaintenance {
         if (profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
             return MaintenanceProtocol.HP_PJL
         }
+        if (profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER ||
+            profile.protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL ||
+            profile.protocolFamily == PrinterProtocolFamily.GENERIC_PCL5E
+        ) {
+            return MaintenanceProtocol.LASER_PJL
+        }
         if (profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR) {
             return MaintenanceProtocol.EPSON_REMOTE
         }
@@ -171,7 +186,9 @@ object CanonMaintenance {
     ): ByteArray {
         if (action == MaintenanceAction.STATUS_REFRESH) {
             return when (resolvedProtocol) {
-                MaintenanceProtocol.HP_PJL -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+                MaintenanceProtocol.HP_PJL,
+                MaintenanceProtocol.LASER_PJL,
+                -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
                 MaintenanceProtocol.EPSON_REMOTE -> EpsonRemoteCommands.STATUS_QUERY
                 else -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
             }
@@ -255,13 +272,130 @@ object CanonMaintenance {
         productId: Int = 0,
         modelName: String = "",
     ): HardwareMaintenanceGuide {
+        if (profile == CanonModelProfile.FUJI_XEROX_P115B) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Fuji Xerox DocuPrint P115b / M115b / P225d / P265dw (PJL + 1030m)",
+                inkNoteThai = "หมายเหตุโทนเนอร์ & ดรัม Fuji Xerox: รุ่น P115b/M115b ใช้ตลับหมึก CT202137 และชุดดรัม CT351005 (ส่วน P225d/P265dw/M225dw ใช้ CT202330 และดรัม CT351055) — หากงานพิมพ์จางหรือเป็นเส้นขาว สามารถดึงตลับโทนเนอร์ออกมาเขย่าซ้าย-ขวาเบาๆ และทำความสะอาดลวดโคโรนา (เลื่อนแถบสีฟ้า/เขียวบนชุดดรัมไป-มา 2–3 ครั้งแล้วดึงกลับตำแหน่งเดิม)",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Ready สีเขียวติดนิ่ง",
+                        title = "เครื่องพร้อมพิมพ์งาน (Ready)",
+                        stepsThai = "เครื่องอุ่นตัวเรียบร้อยแล้ว สามารถส่งพิมพ์ PDF, รูปภาพ หรือบัตรประชาชนแบบขาวดำ 600 DPI / EconoMode 300 DPI ได้ทันที",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Error สีส้ม/แดงติดหรือกระพริบ",
+                        title = "กระดาษหมด / ฝาหน้าเปิด / โทนเนอร์หรือดรัมมีปัญหา",
+                        stepsThai = "1. ตรวจกระดาษในถาดป้อนด้านหน้าและดันตัวกั้นกระดาษให้พอดี\n2. เปิดแล้วปิดฝาครอบด้านหน้าให้สนิท\n3. ตรวจว่าตลับโทนเนอร์ CT202137 / CT202330 ใส่เข้ากับชุดดรัมแน่นดีแล้ว",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้ไขกระดาษติด (Paper Jam)",
+                        title = "วิธีนำกระดาษที่ติดออกอย่างปลอดภัย",
+                        stepsThai = "เปิดฝาหน้าแล้วดึงชุดดรัมพร้อมตลับโทนเนอร์ออกมาทั้งชุด จากนั้นค่อยๆ ดึงกระดาษที่ติดค้างออกด้วยสองมือ (ระวังชุดทำความร้อน Fuser ด้านหลังยังร้อนมาก) แล้วใส่ชุดดรัมกลับให้ลงล็อกและปิดฝาหน้า",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "รีเซ็ตตัวนับดรัม (Drum Reset)",
+                        title = "หลังเปลี่ยนชุดดรัม CT351005 / CT351055 ใหม่แล้วไฟยังเตือน Replace Drum",
+                        stepsThai = "• รุ่นไม่มีจอ (P115b / P225d): เปิดฝาหน้าเครื่องค้างไว้ -> กดปุ่ม Power/Go ค้างไว้ ~4 วินาทีจนไฟทุกดวงติดนิ่ง แล้วปล่อยนิ้ว -> ปิดฝาหน้า\n• รุ่นมีจอ (M115b / M115z / P265dw): เปิดฝาหน้า -> กดปุ่ม OK ค้างไว้ 2 วินาที -> จอขึ้น Replace Drum? -> กดขึ้น (▲) เพื่อ Reset แล้วปิดฝาหน้า",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.BROTHER_LASER || productId in CanonModelDetector.BROTHER_LASER_PIDS) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Brother Laser HL-L2320D / HL-1110 / HL-1210W / DCP-1510 / DCP-L2540DW",
+                inkNoteThai = "หมายเหตุโทนเนอร์ & ดรัม Brother: ตระกูล HL-1110/HL-1210W/DCP-1510 ใช้ตลับหมึก TN-1000 และดรัม DR-1000; ตระกูล HL-L2320D/HL-L2360D/DCP-L2540DW/MFC-L2700D ใช้ตลับหมึก TN-2360 (หรือ TN-2380) และดรัม DR-2355 — ควรรูดแถบทำความสะอาดลวดโคโรนาสีเขียวบนชุดดรัมไป-มา 2–3 ครั้งแล้วเลื่อนกลับลูกศรตำแหน่งเดิมหากมีเส้นดำแนวตั้ง",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "กดปุ่ม Go 3 ครั้งติดกัน",
+                        title = "พิมพ์หน้าทดสอบ / ข้อมูลเครื่อง (Printer Settings / Test Print)",
+                        stepsThai = "ใส่กระดาษ A4 ในถาดแล้วกดปุ่ม Go (ปุ่มสีเขียว/หลัก) เร็วๆ 3 ครั้งภายใน 2 วินาที เพื่อพิมพ์หน้าการตั้งค่าและจำนวนหน้าที่พิมพ์ไปแล้ว (สำหรับรุ่นมีจอใช้เมนู Print Settings)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Toner / Drum / Paper / Error",
+                        title = "ความหมายไฟ LED แจ้งเตือนบนตัวเครื่อง",
+                        stepsThai = "• ไฟ Toner ติดค้าง/กระพริบ: ผงหมึก TN-1000 / TN-2360 ใกล้หมดหรือหมด — ลองเขย่าตลับแนวนอนเบาๆ หรือเปลี่ยนตลับใหม่\n• ไฟ Drum ติดค้าง/กระพริบ: ลวดโคโรนาสกปรกหรือชุดดรัม DR-1000 / DR-2355 ครบอายุ\n• ไฟ Paper / Error: กระดาษหมด, ฝาเปิด, หรือมีกระดาษติด",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระดาษติดด้านหลัง / Duplex Jam",
+                        title = "วิธีแก้กระดาษติดฝาหลังและถาดพิมพ์ 2 หน้า (HL-L2320D / DCP-L2540DW)",
+                        stepsThai = "1. เปิดฝาหน้าและถอดชุดดรัม+ตลับหมึกออกก่อน (ระวัง Fuser ร้อน)\n2. เปิดฝาครอบด้านหลังและดึงถาด Duplex (หากมี) ออกมาตรวจดูกระดาษที่พับค้าง\n3. ดึงกระดาษออกช้าๆ ตามแนวทางเดินกระดาษ ปิดฝาหลัง ใส่ดรัมกลับ และกดปุ่ม Go เพื่อพิมพ์ต่อ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "รีเซ็ตดรัม (Drum Counter Reset)",
+                        title = "วิธีรีเซ็ตตัวนับหลังเปลี่ยนดรัม DR-1000 / DR-2355",
+                        stepsThai = "• รุ่นไฟ LED (HL-1110 / HL-1210W / HL-L2320D): เปิดฝาหน้าเครื่องไว้ -> กดปุ่ม Go ค้างไว้ ~4 วินาทีจนไฟ LED ทุกดวงสว่าง (บน HL-1110 ให้กดปุ่ม Power 7 ครั้งติดต่อกันเมื่อฝาปิด หรือกดตามคู่มือรุ่น) แล้วปิดฝาหน้า\n• รุ่นมีจอ (DCP-1510 / DCP-L2540DW / MFC-L2700D): เปิดฝาหน้า -> กดปุ่ม OK ค้างไว้ 2 วิ -> เลือก Yes/▲ Reset Drum",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL ||
+            productId in CanonModelDetector.HP_QPDL_107_PIDS ||
+            productId in CanonModelDetector.SAMSUNG_QPDL_PIDS
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "HP Laser 107a / MFP 135a & Samsung ML-2165 / M2020 / SCX-3405 (QPDL / SPL)",
+                inkNoteThai = "หมายเหตุโทนเนอร์ HP 107A / Samsung: HP Laser 107a/107w/MFP 135a ใช้ตลับ HP 107A (W1107A); Samsung ML-2165/SCX-3405 ใช้ตลับ MLT-D101S; Samsung Xpress M2020/M2070 ใช้ตลับ MLT-D111S — เครื่องพิมพ์ส่งงานผ่านสตรีม QPDL v2 + Algo 0x11 และรองรับ EconoMode ประหยัดผงหมึก",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Status / Toner LED",
+                        title = "อ่านสัญญาณไฟสถานะหน้าเครื่อง",
+                        stepsThai = "• ไฟ Status สีเขียวติดนิ่ง: พร้อมพิมพ์\n• ไฟ Status กระพริบเขียว: กำลังรับข้อมูล QPDL หรืออุ่นเครื่อง\n• ไฟ Toner สีส้มติด/กระพริบ: ผงหมึก HP 107A / MLT-D101S / MLT-D111S ใกล้หมดหรือชิปไม่ถูกอ่าน\n• ไฟ Status สีแดงติดค้าง: กระดาษหมด, ฝาบนเปิด หรือกระดาษติด",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ปุ่ม Cancel / Resume (✕ / ▼)",
+                        title = "ยกเลิกงาน / พิมพ์ต่อหลังเติมกระดาษ / พิมพ์ Demo Page",
+                        stepsThai = "• กดปุ่ม Cancel (รูปกากบาท) 1 ครั้งระหว่างพิมพ์เพื่อยกเลิกงานปัจจุบัน\n• กดปุ่ม Resume / Cancel สั้นๆ เมื่อเติมกระดาษใหม่เพื่อให้เครื่องดูดกระดาษต่อ\n• กดปุ่ม Cancel ค้างไว้ ~4 วินาทีขณะเครื่องว่างเพื่อพิมพ์หน้า Demo / Configuration",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้ไขกระดาษติด (Paper Jam)",
+                        title = "วิธีดึงกระดาษติดอย่างปลอดภัย",
+                        stepsThai = "เปิดฝาครอบด้านบน/ด้านหน้า ดึงตลับผงหมึก HP 107A / Samsung ออกก่อน จากนั้นค่อยๆ ดึงกระดาษที่ติดออกตามทิศทางลูกศร (ระวังชุด Fuser ร้อนมากหลังใช้งาน) แล้วใส่ตลับกลับจนคลิกล็อกและปิดฝาให้สนิท",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.PCL5E_LASER ||
+            productId in CanonModelDetector.HP_PCL5E_PIDS ||
+            productId in CanonModelDetector.KYOCERA_PCL5E_PIDS
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "เครื่องพิมพ์เลเซอร์สำนักงาน PCL 5e (HP P2035 / M402 / Kyocera ECOSYS / Ricoh SP)",
+                inkNoteThai = "หมายเหตุโทนเนอร์ PCL 5e: รองรับเครื่องพิมพ์เลเซอร์สำนักงานมาตรฐาน PCL 5e แบบสากล (เช่น HP 12A/49A/05A/26A/59A, Kyocera TK-1114/1178, Ricoh SP 230/311, Fuji Xerox P255/P355) — ใช้การบีบอัด TIFF PackBits 300/600 DPI ขาวดำ พร้อมข้ามบรรทัดว่างอัตโนมัติ",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Ready / หน้าจอ LCD",
+                        title = "ตรวจสถานะพร้อมพิมพ์และถาดกระดาษ",
+                        stepsThai = "ตรวจสอบว่าเครื่องแสดงสถานะ Ready และถาดกระดาษที่ตั้งค่าตรงกับขนาด A4 / Letter ในแอป (หากเครื่องรอป้อนกระดาษถาด Manual Feed ให้กดปุ่ม OK / Go หน้าเครื่อง)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Attention / Error",
+                        title = "กระดาษหมด / ฝาเปิด / ผงหมึกหมด",
+                        stepsThai = "1. เติมกระดาษในถาดหลักและตรวจตัวกั้นกระดาษ\n2. ตรวจปิดฝาหน้าและฝาครอบด้านหลังให้สนิท\n3. เช็กตลับโทนเนอร์และรีเซ็ต/เปลี่ยนเมื่อขึ้น Toner Empty",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กระดาษติดฝาหลัง / ชุดทำความร้อน",
+                        title = "วิธีดึงกระดาษติดอย่างปลอดภัย (Fuser Safety)",
+                        stepsThai = "ปิดสวิตช์หรือถอดตลับโทนเนอร์ด้านหน้าและเปิดฝาหลังออกก่อน ค่อยๆ ดึงกระดาษออกสองมือเพื่อไม่ให้ฉีกขาดค้างในชุด Fuser ที่มีความร้อนสูง เมื่อเคลียร์หมดแล้วให้ปิดฝาทุกด้านให้สนิท",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "พิมพ์หน้าทดสอบ / Configuration Page",
+                        title = "วิธีทดสอบการทำงานของตัวเครื่องก่อนสั่งพิมพ์",
+                        stepsThai = "• HP LaserJet: กดปุ่ม Go ค้าง 5 วินาที (หรือเมนู Reports -> Configuration Page)\n• Kyocera ECOSYS: กดเมนู Status Page -> Print\n• Ricoh SP: กดปุ่ม Info / Menu ค้างเพื่อพิมพ์ Config Page",
+                    ),
+                ),
+            )
+        }
+
         val isEpsonEcoTankFamily = profile == CanonModelProfile.EPSON_ECOTANK_L3210 ||
             productId in CanonModelDetector.EPSON_ECOTANK_PIDS ||
             EPSON_ECOTANK_REGEX.containsMatchIn(modelName)
 
         if (isEpsonEcoTankFamily) {
             return HardwareMaintenanceGuide(
-                familyTitle = "Epson EcoTank L3210 / L3250 / L3110 / L1210 (แทงก์หมึก Epson 003)",
+                familyTitle = "Epson EcoTank L120 / L220 / L310 / L360 / L3110 / L3210 / L3250 (แทงก์หมึก Epson 003 / 664)",
                 inkNoteThai = "หมายเหตุหมึกขวดแท้ Epson 003 (BK/C/M/Y): แทงก์เป็นระบบหัวล็อกเติมไม่หก (Key-Lock) ไม่สามารถเสียบผิดสีได้ ควรตรวจระดับน้ำหมึกผ่านช่องใสหน้าแทงก์สม่ำเสมอและเติมก่อนต่ำกว่าเส้นล่างเพื่อป้องกันอากาศเข้าสายหมึก (หลังล้างหัว/ชาร์จหมึกแรงควรพักหัวพิมพ์ 12 ชม. เพื่อให้ฟองอากาศยุบตัว)",
                 entries = listOf(
                     HardwareGuideEntry(

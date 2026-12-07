@@ -5,6 +5,9 @@ enum class PrinterProtocolFamily {
     CANON_BJRASTER3,
     HP_ZJSTREAM_Z2,
     EPSON_ESCPR,
+    BROTHER_BRLASER,
+    SAMSUNG_QPDL,
+    GENERIC_PCL5E,
 }
 
 interface PageRasterEncoder {

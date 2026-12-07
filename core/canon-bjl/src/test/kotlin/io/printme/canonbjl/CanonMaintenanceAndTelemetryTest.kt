@@ -559,4 +559,82 @@ class CanonMaintenanceAndTelemetryTest {
         // Pre-filtered 1-page PDF where PrintJobInfo still had 0-based page 2..2
         assertEquals("", PageRangeParser.resolveSystemPrintPageRange(listOf(2..2), 1))
     }
+
+    @Test
+    fun laserPjlProtocolsResolveGateInkjetActionsAndProvideGuides() {
+        val laserProfiles = listOf(
+            CanonModelProfile.FUJI_XEROX_P115B,
+            CanonModelProfile.BROTHER_LASER,
+            CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL,
+            CanonModelProfile.PCL5E_LASER,
+        )
+
+        for (profile in laserProfiles) {
+            assertEquals(
+                MaintenanceProtocol.LASER_PJL,
+                CanonMaintenance.resolveProtocol(
+                    profile = profile,
+                    productId = 0,
+                    modelName = profile.displayName,
+                    override = MaintenanceProtocol.BJL_CLASSIC,
+                ),
+            )
+            val guide = CanonMaintenance.guideFor(profile = profile)
+            assertTrue("Expected non-empty guide entries for $profile", guide.entries.isNotEmpty())
+            assertTrue("Expected non-blank ink note for $profile", guide.inkNoteThai.isNotBlank())
+            assertTrue("Expected non-blank familyTitle for $profile", guide.familyTitle.isNotBlank())
+        }
+
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.LASER_PJL))
+        assertNull(CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.LASER_PJL))
+        val statusPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.STATUS_REFRESH,
+            resolvedProtocol = MaintenanceProtocol.LASER_PJL,
+        )
+        assertArrayEquals(HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII), statusPayload)
+
+        val unsupportedForLaser = listOf(
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )
+        for (action in unsupportedForLaser) {
+            assertFalse(CanonMaintenance.isActionSupported(action, MaintenanceProtocol.LASER_PJL))
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.LASER_PJL)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("PJL"))
+            try {
+                CanonMaintenance.buildPayload(action = action, resolvedProtocol = MaintenanceProtocol.LASER_PJL)
+                fail("Expected IllegalArgumentException for $action on LASER_PJL")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val fxGuide = CanonMaintenance.guideFor(CanonModelProfile.FUJI_XEROX_P115B)
+        assertTrue(fxGuide.familyTitle.contains("P115b"))
+        assertTrue(fxGuide.inkNoteThai.contains("CT202137"))
+
+        val brotherGuide = CanonMaintenance.guideFor(CanonModelProfile.BROTHER_LASER)
+        assertTrue(brotherGuide.familyTitle.contains("HL-L2320D"))
+        assertTrue(brotherGuide.inkNoteThai.contains("TN-1000"))
+        assertTrue(brotherGuide.entries.any { it.codeOrSignal.contains("Go 3") })
+
+        val qpdlGuide = CanonMaintenance.guideFor(CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL)
+        assertTrue(qpdlGuide.familyTitle.contains("107a"))
+        assertTrue(qpdlGuide.inkNoteThai.contains("W1107A"))
+
+        val pcl5eGuide = CanonMaintenance.guideFor(CanonModelProfile.PCL5E_LASER)
+        assertTrue(pcl5eGuide.familyTitle.contains("PCL 5e"))
+        assertTrue(pcl5eGuide.entries.any { it.codeOrSignal.contains("Fuser") || it.stepsThai.contains("Fuser") })
+
+        val customFeed = HpPjlStatusFeed(tonerLabel = "CT202137 / TN-1000 / TN-2360")
+        val customJam = customFeed.feed("@PJL INFO STATUS\r\nCODE=42000\r\nDISPLAY=\"Paper Jam\"\r\nONLINE=FALSE\r\n\u000C".toByteArray(Charsets.US_ASCII))
+        assertEquals(1, customJam.size)
+        assertTrue(customJam[0].recoveryHint!!.contains("CT202137"))
+    }
 }

@@ -2,14 +2,33 @@
 <resources>
     <!-- Canon Inc. (0x04A9 = 1193) -->
     <usb-device vendor-id="1193" />
-    <!-- HP LaserJet Pro ZjStream models (0x03F0 = 1008; also matches Smart Install CD-ROM mode) -->
-    <!-- M12a (0x942A = 37930), M12w (0x952A = 38186), P1102 (0x002A = 42), P1102w (0x032A = 810) -->
+    <!-- Seiko Epson Corp. (0x04B8 = 1208; EcoTank L120 / L220 / L3110 / L3210 / L3250) -->
+    <usb-device vendor-id="1208" />
+    <!-- Fuji Xerox Co., Ltd. (0x0550 = 1360; DocuPrint P115b / M115b / P225d) -->
+    <usb-device vendor-id="1360" />
+    <!-- Brother Industries, Ltd. (0x04F9 = 1273; HL-L2320D / HL-1110 / HL-1210W / DCP-1510) -->
+    <usb-device vendor-id="1273" />
+    <!-- HP LaserJet Pro ZjStream & HP Laser 107a/135a specific PIDs (0x03F0 = 1008; never bare vendor-id) -->
+    <!-- ZjStream: M12a (37930), M12w (38186), P1102 (42), P1102w (810), P1566 (11031), P1606dn (554) -->
     <usb-device vendor-id="1008" product-id="37930" />
     <usb-device vendor-id="1008" product-id="38186" />
     <usb-device vendor-id="1008" product-id="42" />
     <usb-device vendor-id="1008" product-id="810" />
+    <usb-device vendor-id="1008" product-id="11031" />
+    <usb-device vendor-id="1008" product-id="554" />
+    <!-- QPDL/SPL: HP Laser 107a/107w/MFP 135a/135w (59434, 59690, 59946, 61994) -->
+    <usb-device vendor-id="1008" product-id="59434" />
+    <usb-device vendor-id="1008" product-id="59690" />
+    <usb-device vendor-id="1008" product-id="59946" />
+    <usb-device vendor-id="1008" product-id="61994" />
+    <!-- Samsung Laser specific PIDs (0x04E8 = 1256; never bare vendor-id) -->
+    <!-- ML-1660 (13057), ML-1670 (13068), ML-1865 (13071), ML-2165 (13089), SCX-3405 (13391), M2020/M2070 (13417) -->
+    <usb-device vendor-id="1256" product-id="13057" />
+    <usb-device vendor-id="1256" product-id="13068" />
+    <usb-device vendor-id="1256" product-id="13071" />
+    <usb-device vendor-id="1256" product-id="13089" />
+    <usb-device vendor-id="1256" product-id="13391" />
+    <usb-device vendor-id="1256" product-id="13417" />
     <!-- Generic USB Printer Class (Class 7, Subclass 1) -->
     <usb-device class="7" subclass="1" />
-    <!-- Seiko Epson Corp. (0x04B8 = 1208; EcoTank L3210 / L3110 / L3250) -->
-    <usb-device vendor-id="1208" />
 </resources>

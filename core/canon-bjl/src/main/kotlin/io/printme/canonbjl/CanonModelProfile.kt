@@ -156,8 +156,8 @@ enum class CanonModelProfile(
     ),
     EPSON_ECOTANK_L3210(
         id = "epson_ecotank_l3210",
-        displayName = "Epson EcoTank L3210 / L3110 / L3250",
-        shortDescription = "Epson EcoTank L3210 / L3200 / L3250 / L3260 / L3110 / L3150 / L1210 / L5290 (ESC/P-R สี/ขาวดำ)",
+        displayName = "Epson EcoTank L3210 / L3110 / L3250 / L120 / L220",
+        shortDescription = "Epson EcoTank L120 / L130 / L210 / L220 / L310 / L360 / L380 / L1210 / L3110 / L3210 / L3250 / L3550 / L4260 / L5290 (ESC/P-R สี/ขาวดำ)",
         escTSlotCount = 0,
         escTSlotOrder = "",
         escTMonoOnlyKSlot = false,
@@ -172,6 +172,82 @@ enum class CanonModelProfile(
         protocolFamily = PrinterProtocolFamily.EPSON_ESCPR,
         supportsColor = true,
         supportsQuietMode = true,
+    ),
+    FUJI_XEROX_P115B(
+        id = "fuji_xerox_p115b",
+        displayName = "Fuji Xerox DocuPrint P115b / M115b / P225d",
+        shortDescription = "DocuPrint P115b / P115w / M115b / M115w / M115z / P225d / P265dw / M225dw (PJL+1030m ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.BROTHER_BRLASER,
+        supportsColor = false,
+        supportsQuietMode = false,
+    ),
+    BROTHER_LASER(
+        id = "brother_laser",
+        displayName = "Brother Laser HL-L2320D / HL-1110 / HL-1210W / DCP-1510",
+        shortDescription = "HL-L2320D / HL-L2360D / HL-1110 / HL-1210W / DCP-1510 / DCP-1610W / DCP-L2540DW / MFC-L2700D (brlaser ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.BROTHER_BRLASER,
+        supportsColor = false,
+        supportsQuietMode = false,
+    ),
+    HP_LASER_107A_SAMSUNG_SPL(
+        id = "hp_laser_107a_spl",
+        displayName = "HP Laser 107a / MFP 135a & Samsung ML-2165 / M2020",
+        shortDescription = "HP Laser 107a / 107w / MFP 135a / 135w / Samsung ML-2165 / M2020 / M2070 / ML-1660 / SCX-3405 (QPDL/SPL ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.SAMSUNG_QPDL,
+        supportsColor = false,
+        supportsQuietMode = false,
+    ),
+    PCL5E_LASER(
+        id = "pcl5e_laser",
+        displayName = "เครื่องพิมพ์เลเซอร์ PCL 5e (HP P2035/M402 / Kyocera / Ricoh)",
+        shortDescription = "HP LaserJet 1022 / 1320 / P2035 / P2055 / M402 / M404 / Kyocera ECOSYS / Ricoh SP / Fuji Xerox P255/P355 (PCL 5e ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.GENERIC_PCL5E,
+        supportsColor = false,
+        supportsQuietMode = false,
     );
 
     fun escTHeaderBytes(mode: PrintMode): ByteArray {
@@ -232,14 +308,33 @@ data class DetectedPrinterInfo(
     val supportsBjraster3: Boolean,
     val supportsZjStream: Boolean = false,
     val supportsEscpr: Boolean = false,
+    val supportsBrLaser: Boolean = false,
+    val supportsQpdl: Boolean = false,
+    val supportsPcl5e: Boolean = false,
 )
 
 object CanonModelDetector {
     const val CANON_VENDOR_ID = 0x04A9
     const val HP_VENDOR_ID = 0x03F0
     const val EPSON_VENDOR_ID = 0x04B8
-    val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A)
-    val EPSON_ECOTANK_PIDS = setOf(0x1188, 0x1189, 0x118A, 0x118B, 0x1142, 0x1143)
+    const val FUJI_XEROX_VENDOR_ID = 0x0550
+    const val BROTHER_VENDOR_ID = 0x04F9
+    const val SAMSUNG_VENDOR_ID = 0x04E8
+    const val KYOCERA_VENDOR_ID = 0x0482
+    const val RICOH_VENDOR_ID = 0x05CA
+
+    val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A, 0x2B17, 0x022A)
+    val HP_QPDL_107_PIDS = setOf(0xE82A, 0xE92A, 0xEA2A, 0xEB2A, 0xEC2A, 0xF22A)
+    val HP_PCL5E_PIDS = setOf(0x1D17, 0x2C17, 0x5C17)
+    val SAMSUNG_QPDL_PIDS = setOf(0x326C, 0x327E, 0x3292, 0x3297, 0x3301, 0x330C, 0x330F, 0x3321, 0x344F, 0x3469)
+    val BROTHER_LASER_PIDS = setOf(
+        0x0033, 0x003F, 0x0041, 0x0042, 0x0054, 0x0055,
+        0x0061, 0x0062, 0x0063, 0x0064, 0x0065, 0x006A, 0x006B,
+        0x0093, 0x0096, 0x02D0, 0x0320, 0x0321, 0x0322, 0x0324,
+        0x0326, 0x0328, 0x0330, 0x0331, 0x035B, 0x0373, 0x0376, 0x03BC,
+    )
+    val KYOCERA_PCL5E_PIDS = setOf(0x000E, 0x0015, 0x0408, 0x069B)
+    val EPSON_ECOTANK_PIDS = setOf(0x0873, 0x08D1, 0x1142, 0x1143, 0x1186, 0x1188, 0x1189, 0x118A, 0x118B, 0x11B9, 0x11C8)
 
     fun parseIeee1284(deviceId: String): Map<String, String> {
         if (deviceId.isBlank()) return emptyMap()
@@ -266,6 +361,7 @@ object CanonModelDetector {
         val mdl = fields["MDL"].orEmpty().ifBlank { fields["DES"].orEmpty() }.ifBlank { fallbackProductName }
         val cmdRaw = fields["CMD"].orEmpty()
         val cmds = cmdRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val cid = fields["CID"].orEmpty()
         val sern = fields["SERN"].orEmpty()
 
         val hasNcce = cmds.any { it.equals("NCCe", ignoreCase = true) }
@@ -279,31 +375,78 @@ object CanonModelDetector {
                 it.equals("IVEC", ignoreCase = true) ||
                 it.equals("BJL", ignoreCase = true)
         }
+        val hasHbp = cmds.any {
+            it.equals("HBP", ignoreCase = true) ||
+                it.equals("XL2HB", ignoreCase = true)
+        } || cid.contains("HBP", ignoreCase = true) || cid.contains("XL2HB", ignoreCase = true)
+        val hasQpdl = cmds.any {
+            it.equals("QPDL", ignoreCase = true) ||
+                it.equals("SPL", ignoreCase = true)
+        } || cid.contains("QPDL", ignoreCase = true) || cid.contains("SPL", ignoreCase = true)
+        val hasPcl5e = cmds.any {
+            val c = it.replace(" ", "")
+            c.equals("PCL5", ignoreCase = true) ||
+                c.equals("PCL5E", ignoreCase = true) ||
+                c.equals("PCL", ignoreCase = true) ||
+                c.equals("PCLXL", ignoreCase = true)
+        } || cid.contains("PCL5", ignoreCase = true) || cid.contains("PCLXL", ignoreCase = true)
 
+        val isCanonVendor = vendorId == CANON_VENDOR_ID ||
+            mfg.contains("CANON", ignoreCase = true)
         val isHpVendor = vendorId == HP_VENDOR_ID ||
             mfg.contains("HP", ignoreCase = true) ||
             mfg.contains("Hewlett", ignoreCase = true)
         val isEpsonVendor = vendorId == EPSON_VENDOR_ID ||
             mfg.contains("EPSON", ignoreCase = true)
+        val isFujiXeroxVendor = vendorId == FUJI_XEROX_VENDOR_ID ||
+            mfg.contains("FUJI XEROX", ignoreCase = true) ||
+            mfg.contains("FUJIXEROX", ignoreCase = true) ||
+            mfg.contains("FUJIFILM", ignoreCase = true) ||
+            Regex("""\bFX\b""", RegexOption.IGNORE_CASE).containsMatchIn(mfg)
+        val isBrotherVendor = vendorId == BROTHER_VENDOR_ID ||
+            mfg.contains("BROTHER", ignoreCase = true)
+        val isSamsungVendor = vendorId == SAMSUNG_VENDOR_ID ||
+            mfg.contains("SAMSUNG", ignoreCase = true)
+        val isKyoceraVendor = vendorId == KYOCERA_VENDOR_ID ||
+            mfg.contains("KYOCERA", ignoreCase = true)
+        val isRicohVendor = vendorId == RICOH_VENDOR_ID ||
+            mfg.contains("RICOH", ignoreCase = true)
 
-        val (profile, source) = matchByPid(vendorId, productId)?.let { it to "USB PID 0x${productId.toString(16).uppercase()}" }
-            ?: matchByModel(mdl, isHpVendor, isEpsonVendor)?.let { it to "Device ID ($mdl)" }
-            ?: (
-                if (hasZjs && isHpVendor) {
-                    CanonModelProfile.HP_LASERJET_PRO_M12A to "Device ID (CMD:ZJS)"
-                } else if (hasEscpr && isEpsonVendor) {
-                    CanonModelProfile.EPSON_ECOTANK_L3210 to "Device ID (CMD:ESCPR)"
-                } else if (isEpsonVendor) {
-                    CanonModelProfile.EPSON_ECOTANK_L3210 to "USB VID 0x04B8 (Epson ESC/P-R)"
-                } else {
-                    null
-                }
-                )
+        val isBrotherInkTank = Regex("""DCP-T|MFC-J|DCP-J""", RegexOption.IGNORE_CASE).containsMatchIn(mdl)
+
+        val (profile, source) = matchByPid(vendorId, productId)
+            ?.takeUnless { it == CanonModelProfile.BROTHER_LASER && isBrotherInkTank }
+            ?.let { it to "USB PID 0x${productId.toString(16).uppercase()}" }
+            ?: matchByModel(
+                mdl = mdl,
+                isHpVendor = isHpVendor,
+                isEpsonVendor = isEpsonVendor,
+                isFujiXeroxVendor = isFujiXeroxVendor,
+                isRicohVendor = isRicohVendor,
+                isBrotherInkTank = isBrotherInkTank,
+            )?.let { it to "Device ID ($mdl)" }
+            ?: when {
+                hasZjs && isHpVendor -> CanonModelProfile.HP_LASERJET_PRO_M12A to "Device ID (CMD:ZJS)"
+                hasQpdl && !isCanonVendor && !isEpsonVendor ->
+                    CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL to "Device ID (CMD:QPDL/SPL)"
+                hasHbp && isFujiXeroxVendor ->
+                    CanonModelProfile.FUJI_XEROX_P115B to "Device ID (CMD:HBP)"
+                hasHbp && !isBrotherInkTank && (isBrotherVendor || (!isCanonVendor && !isEpsonVendor && !isHpVendor)) ->
+                    CanonModelProfile.BROTHER_LASER to "Device ID (CMD:HBP)"
+                hasPcl5e && !isBrotherInkTank && !isCanonVendor && !isEpsonVendor ->
+                    CanonModelProfile.PCL5E_LASER to "Device ID (CMD:PCL5e)"
+                hasEscpr && isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "Device ID (CMD:ESCPR)"
+                isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "USB VID 0x04B8 (Epson ESC/P-R)"
+                else -> null
+            }
             ?: (CanonModelProfile.G2000_G2010 to "ค่าเริ่มต้น (Canon G2000/G2010)")
 
         val isCanonProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3
         val isHpProtocol = profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
         val isEpsonProtocol = profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
+        val isBrLaserProtocol = profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER
+        val isQpdlProtocol = profile.protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL
+        val isPcl5eProtocol = profile.protocolFamily == PrinterProtocolFamily.GENERIC_PCL5E
 
         return DetectedPrinterInfo(
             vendorId = vendorId,
@@ -311,8 +454,15 @@ object CanonModelDetector {
             rawDeviceId = deviceId,
             manufacturer = mfg.ifBlank {
                 when {
+                    isFujiXeroxVendor || profile == CanonModelProfile.FUJI_XEROX_P115B -> "Fuji Xerox"
+                    isBrotherVendor || profile == CanonModelProfile.BROTHER_LASER -> "Brother"
+                    isSamsungVendor -> "Samsung"
+                    isKyoceraVendor -> "Kyocera"
+                    isRicohVendor -> "Ricoh"
                     isHpVendor || isHpProtocol -> "HP"
                     isEpsonVendor || isEpsonProtocol -> "Epson"
+                    isQpdlProtocol -> "HP / Samsung"
+                    isPcl5eProtocol -> "PCL 5e Laser"
                     else -> "Canon"
                 }
             },
@@ -325,12 +475,29 @@ object CanonModelDetector {
             supportsBjraster3 = isCanonProtocol && hasBjr3,
             supportsZjStream = isHpProtocol || hasZjs,
             supportsEscpr = isEpsonProtocol || hasEscpr,
+            supportsBrLaser = isBrLaserProtocol || (hasHbp && !isBrotherInkTank),
+            supportsQpdl = isQpdlProtocol || hasQpdl,
+            supportsPcl5e = isPcl5eProtocol || (hasPcl5e && !isBrotherInkTank),
         )
     }
 
     private fun matchByPid(vendorId: Int, pid: Int): CanonModelProfile? = when {
         vendorId == HP_VENDOR_ID -> when (pid) {
             in HP_ZJSTREAM_PRO_PIDS -> CanonModelProfile.HP_LASERJET_PRO_M12A
+            in HP_QPDL_107_PIDS -> CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
+            in HP_PCL5E_PIDS -> CanonModelProfile.PCL5E_LASER
+            else -> null
+        }
+        vendorId == SAMSUNG_VENDOR_ID -> when (pid) {
+            in SAMSUNG_QPDL_PIDS -> CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
+            else -> null
+        }
+        vendorId == BROTHER_VENDOR_ID -> when (pid) {
+            in BROTHER_LASER_PIDS -> CanonModelProfile.BROTHER_LASER
+            else -> null
+        }
+        vendorId == KYOCERA_VENDOR_ID -> when (pid) {
+            in KYOCERA_PCL5E_PIDS -> CanonModelProfile.PCL5E_LASER
             else -> null
         }
         vendorId == EPSON_VENDOR_ID -> when (pid) {
@@ -354,16 +521,55 @@ object CanonModelDetector {
         mdl: String,
         isHpVendor: Boolean = false,
         isEpsonVendor: Boolean = false,
+        isFujiXeroxVendor: Boolean = false,
+        isRicohVendor: Boolean = false,
+        isBrotherInkTank: Boolean = false,
     ): CanonModelProfile? {
         val m = mdl.uppercase()
         if (m.isBlank()) return null
+
+        // Keep HP ZjStream FIRST before HP 107a / PCL 5e
         if (Regex("""LASERJET.*(?:M12[AW]?|P1102W?|P1566|P1606DN)""").containsMatchIn(m) ||
             (isHpVendor && Regex("""\b(?:M12[AW]?|P1102W?|P1566|P1606DN)\b""").containsMatchIn(m))
         ) {
             return CanonModelProfile.HP_LASERJET_PRO_M12A
         }
-        if (Regex("""ECOTANK|EPSON.*(?:L[13456]\d{3}|ET-\d{4})""").containsMatchIn(m) ||
-            Regex("""\b(?:L111\d|L12[15]\d|L31[0156]\d|L32[0156]\d|L35[56]\d|L41[56]\d|L426\d|L519\d|L529\d|ET-[1234]\d{3})\b""").containsMatchIn(m) ||
+
+        val isFxModelHint = isFujiXeroxVendor ||
+            m.contains("DOCUPRINT") ||
+            Regex("""\bFX\b""").containsMatchIn(m)
+        if (isFxModelHint && Regex("""\b(?:P115|M115|P118|M118|P225|M225|P265|M265)""").containsMatchIn(m)) {
+            return CanonModelProfile.FUJI_XEROX_P115B
+        }
+        if (isFxModelHint && Regex("""\b(?:P255|P355|M355|P455)""").containsMatchIn(m)) {
+            return CanonModelProfile.PCL5E_LASER
+        }
+
+        if (!isBrotherInkTank &&
+            Regex("""\b(?:HL-(?:11\d\d|12\d\d|2[12]\d\d|L23\d\d)|DCP-(?:1[56]\d\d|70\d\d|L25\d\d)|MFC-(?:1[89]\d\d|7[348]\d\d|L27\d\d))""").containsMatchIn(m)
+        ) {
+            return CanonModelProfile.BROTHER_LASER
+        }
+
+        if (Regex("""LASER.*(?:10[378][AW]?|MFP\s*13[1357])""").containsMatchIn(m) ||
+            (isHpVendor && Regex("""\b(?:10[378][AW]|MFP\s*13[1357][A-Z]*)\b""").containsMatchIn(m)) ||
+            Regex("""\b(?:ML-(?:16[467]\d|186\d|201\d|216\d|25[1248]\d)|(?:SL-)?M20[27]\d|SCX-340\d)""").containsMatchIn(m)
+        ) {
+            return CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
+        }
+
+        if (Regex("""LASERJET.*(?:1022|1320|P2015|P2035|P2055|M40[24]|M42[68])""").containsMatchIn(m) ||
+            (isHpVendor && Regex("""\b(?:1022|1320|P2015|P2035|P2055|M40[24]|M42[68])[A-Z]*\b""").containsMatchIn(m)) ||
+            Regex("""\b(?:ECOSYS|FS-(?:10[23]0|1320))""").containsMatchIn(m) ||
+            Regex("""RICOH.*SP\s*(?:230|311|325|3710)""").containsMatchIn(m) ||
+            (isRicohVendor && Regex("""\bSP\s*(?:230|311|325|3710)""").containsMatchIn(m)) ||
+            (!isBrotherInkTank && Regex("""\b(?:HL-L5\d{3}|HL-54\d\d)""").containsMatchIn(m))
+        ) {
+            return CanonModelProfile.PCL5E_LASER
+        }
+
+        if (Regex("""ECOTANK|EPSON.*(?:L(?:120|130|200|210|220|310|36[05]|38[05]|405|455|565)|L[13456]\d{3}|ET-\d{4})""").containsMatchIn(m) ||
+            Regex("""\b(?:L(?:120|130|200|210|220|310|36[05]|38[05]|405|455|565)|L111\d|L12[15]\d|L31[0156]\d|L32[0156]\d|L35[56]\d|L41[56]\d|L426\d|L519\d|L529\d|ET-[1234]\d{3})\b""").containsMatchIn(m) ||
             (isEpsonVendor && Regex("""\bL\d{3,4}""").containsMatchIn(m))
         ) {
             return CanonModelProfile.EPSON_ECOTANK_L3210
