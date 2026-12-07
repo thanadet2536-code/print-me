@@ -487,4 +487,76 @@ class CanonMaintenanceAndTelemetryTest {
         assertTrue(guide.entries.any { it.codeOrSignal.contains("Smart Install") })
         assertTrue(guide.entries.any { it.codeOrSignal.contains("Paper Jam") })
     }
+
+    @Test
+    fun epsonEcoTankUsesEpsonRemoteProtocolAndProvidesL3210Guide() {
+        val detected = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+            productId = 0x1188,
+            deviceId = "MFG:EPSON;CMD:ESCPL2,BDC,D4,D4PX,ESCPR1,END4;MDL:L3210 Series;",
+        )
+        assertFalse(CanonMaintenance.isUnsupportedNcceModel(detected))
+
+        assertEquals(
+            MaintenanceProtocol.EPSON_REMOTE,
+            CanonMaintenance.resolveProtocol(
+                profile = CanonModelProfile.EPSON_ECOTANK_L3210,
+                productId = 0x1188,
+                modelName = detected.modelName,
+                override = MaintenanceProtocol.BJL_CLASSIC,
+            ),
+        )
+
+        for (supported in listOf(
+            MaintenanceAction.STATUS_REFRESH,
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+        )) {
+            assertTrue(CanonMaintenance.isActionSupported(supported, MaintenanceProtocol.EPSON_REMOTE))
+            assertNull(CanonMaintenance.unsupportedActionReasonThai(supported, MaintenanceProtocol.EPSON_REMOTE))
+            val payload = CanonMaintenance.buildPayload(
+                action = supported,
+                resolvedProtocol = MaintenanceProtocol.EPSON_REMOTE,
+            )
+            assertTrue(payload.isNotEmpty())
+        }
+
+        for (unsupported in listOf(
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )) {
+            assertFalse(CanonMaintenance.isActionSupported(unsupported, MaintenanceProtocol.EPSON_REMOTE))
+            assertNotNull(CanonMaintenance.unsupportedActionReasonThai(unsupported, MaintenanceProtocol.EPSON_REMOTE))
+            try {
+                CanonMaintenance.buildPayload(action = unsupported, resolvedProtocol = MaintenanceProtocol.EPSON_REMOTE)
+                fail("Expected IllegalArgumentException for $unsupported on EPSON_REMOTE")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val guide = CanonMaintenance.guideFor(
+            profile = CanonModelProfile.EPSON_ECOTANK_L3210,
+            productId = 0x1188,
+            modelName = "L3210 Series",
+        )
+        assertTrue(guide.familyTitle.contains("L3210"))
+        assertTrue(guide.inkNoteThai.contains("003"))
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("Stop + Power") })
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("E-11") })
+    }
+
+    @Test
+    fun systemPrintPageRangeResolutionHandlesSubsetsAndPreFilteredPdfs() {
+        assertEquals("", PageRangeParser.resolveSystemPrintPageRange(emptyList(), 4))
+        assertEquals("", PageRangeParser.resolveSystemPrintPageRange(listOf(0..Int.MAX_VALUE), 4))
+        assertEquals("", PageRangeParser.resolveSystemPrintPageRange(listOf(0..3), 4))
+        assertEquals("1-3", PageRangeParser.resolveSystemPrintPageRange(listOf(0..2), 4))
+        assertEquals("1-2,4", PageRangeParser.resolveSystemPrintPageRange(listOf(0..1, 3..3), 5))
+        // Pre-filtered 1-page PDF where PrintJobInfo still had 0-based page 2..2
+        assertEquals("", PageRangeParser.resolveSystemPrintPageRange(listOf(2..2), 1))
+    }
 }

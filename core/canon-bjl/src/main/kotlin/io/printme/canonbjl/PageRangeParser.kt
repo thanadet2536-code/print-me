@@ -48,4 +48,57 @@ object PageRangeParser {
         }
         return selected.toList()
     }
+
+    /**
+     * Converts Android PrintService 0-indexed [IntRange] entries (`printJob.info.pages`) into a 1-indexed
+     * [pageRange] specification for a PDF with [actualPdfPageCount] pages. Returns `""` (all pages) when:
+     * - all pages are requested,
+     * - a range equals `PageRange.ALL_PAGES` (`0..Int.MAX_VALUE`),
+     * - or the spooler already pre-filtered the PDF to [actualPdfPageCount] pages whose count matches the selection.
+     */
+    fun resolveSystemPrintPageRange(ranges: List<IntRange>, actualPdfPageCount: Int): String {
+        if (actualPdfPageCount <= 0 || ranges.isEmpty()) return ""
+        if (ranges.any { it.first == 0 && it.last == Int.MAX_VALUE }) return ""
+
+        val rawIndices = sortedSetOf<Int>()
+        for (r in ranges) {
+            if (r.last < r.first) continue
+            val lo = r.first.coerceAtLeast(0)
+            val hi = if (r.last == Int.MAX_VALUE) actualPdfPageCount - 1 else r.last
+            if (lo > hi) continue
+            // Guard against huge synthetic ranges
+            val boundedHi = minOf(hi, lo + 10_000)
+            for (idx in lo..boundedHi) {
+                rawIndices.add(idx)
+            }
+        }
+        if (rawIndices.isEmpty()) return ""
+
+        val hasOutOfBounds = rawIndices.any { it >= actualPdfPageCount }
+        if (hasOutOfBounds && rawIndices.size == actualPdfPageCount) {
+            return ""
+        }
+
+        val valid = rawIndices.filter { it < actualPdfPageCount }
+        if (valid.isEmpty()) return ""
+        if (valid.size == actualPdfPageCount && valid.first() == 0 && valid.last() == actualPdfPageCount - 1) {
+            return ""
+        }
+
+        val parts = mutableListOf<String>()
+        var runStart = valid[0]
+        var runEnd = valid[0]
+        for (i in 1 until valid.size) {
+            val cur = valid[i]
+            if (cur == runEnd + 1) {
+                runEnd = cur
+            } else {
+                parts += if (runStart == runEnd) "${runStart + 1}" else "${runStart + 1}-${runEnd + 1}"
+                runStart = cur
+                runEnd = cur
+            }
+        }
+        parts += if (runStart == runEnd) "${runStart + 1}" else "${runStart + 1}-${runEnd + 1}"
+        return parts.joinToString(",")
+    }
 }

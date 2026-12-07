@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintJobId
 import android.print.PrinterCapabilitiesInfo
@@ -230,6 +231,9 @@ class PrintMeService : PrintService() {
                             return@withSession
                         }
 
+                        val requestedPageRanges: List<IntRange> = printJob.info.pages
+                            ?.map { pageRange -> pageRange.start..pageRange.end }
+                            .orEmpty()
                         val safeMargin = if (hasExplicitSafeOpt) {
                             explicitSafeOpt
                         } else {
@@ -275,6 +279,7 @@ class PrintMeService : PrintService() {
                                 out = out,
                                 profile = profile,
                                 options = options,
+                                requestedPageRanges = requestedPageRanges,
                                 onSync = if (profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3) {
                                     { stage -> openedTransport.awaitSync(stage) }
                                 } else {
@@ -486,24 +491,37 @@ class PrintMeService : PrintService() {
                 .addMediaSize(PrintAttributes.MediaSize.NA_LETTER, false)
                 .addMediaSize(PrintAttributes.MediaSize.NA_INDEX_4X6, false)
 
-            if (!profile.supportsColor) {
-                capsBuilder
-                    .addResolution(PrintAttributes.Resolution("300", "ประหยัดผงหมึก (EconoMode)", 300, 300), false)
-                    .addResolution(PrintAttributes.Resolution("600", "600 DPI (FastRes 1200)", 600, 600), true)
-                    .setColorModes(
-                        PrintAttributes.COLOR_MODE_MONOCHROME,
-                        PrintAttributes.COLOR_MODE_MONOCHROME,
-                    )
-                    .setMinMargins(PrintAttributes.Margins(157, 157, 157, 157))
-            } else {
-                capsBuilder
-                    .addResolution(PrintAttributes.Resolution("300", "300 DPI (เร็ว)", 300, 300), false)
-                    .addResolution(PrintAttributes.Resolution("600", "600 DPI (คมชัด)", 600, 600), true)
-                    .setColorModes(
-                        PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
-                        PrintAttributes.COLOR_MODE_COLOR,
-                    )
-                    .setMinMargins(PrintAttributes.Margins(139, 125, 139, 208))
+            when {
+                !profile.supportsColor -> {
+                    capsBuilder
+                        .addResolution(PrintAttributes.Resolution("300", "ประหยัดผงหมึก (EconoMode)", 300, 300), false)
+                        .addResolution(PrintAttributes.Resolution("600", "600 DPI (FastRes 1200)", 600, 600), true)
+                        .setColorModes(
+                            PrintAttributes.COLOR_MODE_MONOCHROME,
+                            PrintAttributes.COLOR_MODE_MONOCHROME,
+                        )
+                        .setMinMargins(PrintAttributes.Margins(157, 157, 157, 157))
+                }
+                profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR -> {
+                    capsBuilder
+                        .addResolution(PrintAttributes.Resolution("300", "มาตรฐาน (360 DPI)", 360, 360), false)
+                        .addResolution(PrintAttributes.Resolution("600", "ละเอียดสูง (Epson High Quality)", 360, 360), true)
+                        .setColorModes(
+                            PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
+                            PrintAttributes.COLOR_MODE_COLOR,
+                        )
+                        .setMinMargins(PrintAttributes.Margins(118, 118, 118, 118))
+                }
+                else -> {
+                    capsBuilder
+                        .addResolution(PrintAttributes.Resolution("300", "300 DPI (เร็ว)", 300, 300), false)
+                        .addResolution(PrintAttributes.Resolution("600", "600 DPI (คมชัด)", 600, 600), true)
+                        .setColorModes(
+                            PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
+                            PrintAttributes.COLOR_MODE_COLOR,
+                        )
+                        .setMinMargins(PrintAttributes.Margins(139, 125, 139, 208))
+                }
             }
             val caps = capsBuilder.build()
 

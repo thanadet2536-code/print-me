@@ -10,4 +10,6 @@
     <usb-device vendor-id="1008" product-id="810" />
     <!-- Generic USB Printer Class (Class 7, Subclass 1) -->
     <usb-device class="7" subclass="1" />
+    <!-- Seiko Epson Corp. (0x04B8 = 1208; EcoTank L3210 / L3110 / L3250) -->
+    <usb-device vendor-id="1208" />
 </resources>

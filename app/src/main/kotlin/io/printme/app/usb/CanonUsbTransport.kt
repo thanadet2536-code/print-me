@@ -14,6 +14,8 @@ import android.hardware.usb.UsbRequest
 import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.CanonPrinterStatus
 import io.printme.canonbjl.DetectedPrinterInfo
+import io.printme.canonbjl.EpsonRemoteCommands
+import io.printme.canonbjl.EpsonStatusFeed
 import io.printme.canonbjl.HpPjlCommands
 import io.printme.canonbjl.HpPjlStatusFeed
 import io.printme.canonbjl.IvecCommands
@@ -102,6 +104,7 @@ class CanonUsbTransport private constructor(
 
     private val ivecFeed = IvecStatusFeed()
     private val hpPjlFeed = HpPjlStatusFeed()
+    private val epsonFeed = EpsonStatusFeed()
 
     @Volatile
     var lastStatus: CanonPrinterStatus? = null
@@ -121,6 +124,7 @@ class CanonUsbTransport private constructor(
     private fun feedStatus(buf: ByteArray, length: Int): List<CanonPrinterStatus> =
         when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> hpPjlFeed.feed(buf, length)
+            PrinterProtocolFamily.EPSON_ESCPR -> epsonFeed.feed(buf, length)
             PrinterProtocolFamily.CANON_BJRASTER3 -> ivecFeed.feed(buf, length)
         }
 
@@ -192,11 +196,11 @@ class CanonUsbTransport private constructor(
     }
 
     fun requestStatus() {
-        val cmd = when (protocolFamily) {
-            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.INFO_STATUS
-            PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.GET_STATUS
+        val bytes = when (protocolFamily) {
+            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+            PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.STATUS_QUERY
+            PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
         }
-        val bytes = cmd.toByteArray(Charsets.US_ASCII)
         conn.bulkTransfer(epOut, bytes, bytes.size, 2000)
     }
 
@@ -295,11 +299,17 @@ class CanonUsbTransport private constructor(
         onWaiting: ((CanonPrinterStatus) -> Unit)? = null,
     ) {
         if (epIn == null) return
-        try {
-            requestStatus()
-        } catch (_: Exception) {
+        val isHpPjl = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+        var lastPollAtMs = System.currentTimeMillis()
+        if (!isHpPjl) {
+            try {
+                requestStatus()
+            } catch (_: Exception) {
+            }
+            awaitSync("PostJob", 1000L)
+        } else {
+            awaitSync("PostJob", 1200L)
         }
-        awaitSync("PostJob", 1000L)
         if (lastStatus == null) return
 
         val deadline = System.currentTimeMillis() + maxWaitMs
@@ -323,11 +333,17 @@ class CanonUsbTransport private constructor(
             if (!usbManager.deviceList.containsKey(device.deviceName)) {
                 throw IOException("สาย USB เครื่องพิมพ์ถูกถอดออก")
             }
-            try {
-                requestStatus()
-            } catch (_: Exception) {
+            val now = System.currentTimeMillis()
+            if (!isHpPjl || now - lastPollAtMs >= 5000L) {
+                lastPollAtMs = now
+                try {
+                    requestStatus()
+                } catch (_: Exception) {
+                }
+                awaitSync("PostJobPoll", 400L)
+            } else {
+                awaitSync("PostJobPoll", 350L)
             }
-            awaitSync("PostJobPoll", 400L)
         }
     }
 
@@ -442,9 +458,10 @@ class CanonUsbTransport private constructor(
         try {
             softReset()
             val bytes = when (protocolFamily) {
-                PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.END_JOB
-                PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob()
-            }.toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpPjlCommands.END_JOB.toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.CANCEL_RESET
+                PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
+            }
             conn.bulkTransfer(epOut, bytes, bytes.size, 3000)
             Thread.sleep(1200)
             softReset()

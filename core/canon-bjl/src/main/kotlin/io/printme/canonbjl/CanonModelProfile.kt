@@ -153,6 +153,25 @@ enum class CanonModelProfile(
         protocolFamily = PrinterProtocolFamily.HP_ZJSTREAM_Z2,
         supportsColor = false,
         supportsQuietMode = false,
+    ),
+    EPSON_ECOTANK_L3210(
+        id = "epson_ecotank_l3210",
+        displayName = "Epson EcoTank L3210 / L3110 / L3250",
+        shortDescription = "Epson EcoTank L3210 / L3200 / L3250 / L3260 / L3110 / L3150 / L1210 / L5290 (ESC/P-R สี/ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = false,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.EPSON_ESCPR,
+        supportsColor = true,
+        supportsQuietMode = true,
     );
 
     fun escTHeaderBytes(mode: PrintMode): ByteArray {
@@ -212,12 +231,15 @@ data class DetectedPrinterInfo(
     val isNewerNcceModel: Boolean,
     val supportsBjraster3: Boolean,
     val supportsZjStream: Boolean = false,
+    val supportsEscpr: Boolean = false,
 )
 
 object CanonModelDetector {
     const val CANON_VENDOR_ID = 0x04A9
     const val HP_VENDOR_ID = 0x03F0
+    const val EPSON_VENDOR_ID = 0x04B8
     val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A)
+    val EPSON_ECOTANK_PIDS = setOf(0x1188, 0x1189, 0x118A, 0x118B, 0x1142, 0x1143)
 
     fun parseIeee1284(deviceId: String): Map<String, String> {
         if (deviceId.isBlank()) return emptyMap()
@@ -248,6 +270,10 @@ object CanonModelDetector {
 
         val hasNcce = cmds.any { it.equals("NCCe", ignoreCase = true) }
         val hasZjs = cmds.any { it.equals("ZJS", ignoreCase = true) }
+        val hasEscpr = cmds.any {
+            it.startsWith("ESCPR", ignoreCase = true) ||
+                it.equals("ESCPL2", ignoreCase = true)
+        }
         val hasBjr3 = cmds.isEmpty() || cmds.any {
             it.equals("BJRaster3", ignoreCase = true) ||
                 it.equals("IVEC", ignoreCase = true) ||
@@ -257,12 +283,18 @@ object CanonModelDetector {
         val isHpVendor = vendorId == HP_VENDOR_ID ||
             mfg.contains("HP", ignoreCase = true) ||
             mfg.contains("Hewlett", ignoreCase = true)
+        val isEpsonVendor = vendorId == EPSON_VENDOR_ID ||
+            mfg.contains("EPSON", ignoreCase = true)
 
         val (profile, source) = matchByPid(vendorId, productId)?.let { it to "USB PID 0x${productId.toString(16).uppercase()}" }
-            ?: matchByModel(mdl, isHpVendor)?.let { it to "Device ID ($mdl)" }
+            ?: matchByModel(mdl, isHpVendor, isEpsonVendor)?.let { it to "Device ID ($mdl)" }
             ?: (
                 if (hasZjs && isHpVendor) {
                     CanonModelProfile.HP_LASERJET_PRO_M12A to "Device ID (CMD:ZJS)"
+                } else if (hasEscpr && isEpsonVendor) {
+                    CanonModelProfile.EPSON_ECOTANK_L3210 to "Device ID (CMD:ESCPR)"
+                } else if (isEpsonVendor) {
+                    CanonModelProfile.EPSON_ECOTANK_L3210 to "USB VID 0x04B8 (Epson ESC/P-R)"
                 } else {
                     null
                 }
@@ -270,16 +302,18 @@ object CanonModelDetector {
             ?: (CanonModelProfile.G2000_G2010 to "ค่าเริ่มต้น (Canon G2000/G2010)")
 
         val isCanonProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3
+        val isHpProtocol = profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+        val isEpsonProtocol = profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
 
         return DetectedPrinterInfo(
             vendorId = vendorId,
             productId = productId,
             rawDeviceId = deviceId,
             manufacturer = mfg.ifBlank {
-                if (vendorId == HP_VENDOR_ID || profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
-                    "HP"
-                } else {
-                    "Canon"
+                when {
+                    isHpVendor || isHpProtocol -> "HP"
+                    isEpsonVendor || isEpsonProtocol -> "Epson"
+                    else -> "Canon"
                 }
             },
             modelName = mdl.ifBlank { profile.displayName },
@@ -289,13 +323,18 @@ object CanonModelDetector {
             matchedBy = source,
             isNewerNcceModel = isCanonProtocol && hasNcce,
             supportsBjraster3 = isCanonProtocol && hasBjr3,
-            supportsZjStream = !isCanonProtocol || hasZjs,
+            supportsZjStream = isHpProtocol || hasZjs,
+            supportsEscpr = isEpsonProtocol || hasEscpr,
         )
     }
 
     private fun matchByPid(vendorId: Int, pid: Int): CanonModelProfile? = when {
         vendorId == HP_VENDOR_ID -> when (pid) {
             in HP_ZJSTREAM_PRO_PIDS -> CanonModelProfile.HP_LASERJET_PRO_M12A
+            else -> null
+        }
+        vendorId == EPSON_VENDOR_ID -> when (pid) {
+            in EPSON_ECOTANK_PIDS -> CanonModelProfile.EPSON_ECOTANK_L3210
             else -> null
         }
         vendorId == CANON_VENDOR_ID || vendorId == 0 -> when (pid) {
@@ -311,13 +350,23 @@ object CanonModelDetector {
         else -> null
     }
 
-    private fun matchByModel(mdl: String, isHpVendor: Boolean = false): CanonModelProfile? {
+    private fun matchByModel(
+        mdl: String,
+        isHpVendor: Boolean = false,
+        isEpsonVendor: Boolean = false,
+    ): CanonModelProfile? {
         val m = mdl.uppercase()
         if (m.isBlank()) return null
         if (Regex("""LASERJET.*(?:M12[AW]?|P1102W?|P1566|P1606DN)""").containsMatchIn(m) ||
             (isHpVendor && Regex("""\b(?:M12[AW]?|P1102W?|P1566|P1606DN)\b""").containsMatchIn(m))
         ) {
             return CanonModelProfile.HP_LASERJET_PRO_M12A
+        }
+        if (Regex("""ECOTANK|EPSON.*(?:L[13456]\d{3}|ET-\d{4})""").containsMatchIn(m) ||
+            Regex("""\b(?:L111\d|L12[15]\d|L31[0156]\d|L32[0156]\d|L35[56]\d|L41[56]\d|L426\d|L519\d|L529\d|ET-[1234]\d{3})\b""").containsMatchIn(m) ||
+            (isEpsonVendor && Regex("""\bL\d{3,4}""").containsMatchIn(m))
+        ) {
+            return CanonModelProfile.EPSON_ECOTANK_L3210
         }
         return when {
             Regex("""MP28\d""").containsMatchIn(m) -> CanonModelProfile.MP287
