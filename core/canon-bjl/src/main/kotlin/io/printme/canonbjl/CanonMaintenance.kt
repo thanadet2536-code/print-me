@@ -2,13 +2,19 @@
 package io.printme.canonbjl
 
 import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class MaintenanceProtocol(val id: String, val displayName: String) {
     AUTO("auto", "อัตโนมัติตามรุ่นเครื่อง"),
+    IVEC_XML_V2("ivec_xml_v2", "IVEC XML V2 (G1020 / G2020 / G3020 / TS3400)"),
     IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
     BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
     HP_PJL("hp_pjl", "HP PJL (LaserJet Pro M12a / M12w / P1102)"),
     LASER_PJL("laser_pjl", "PJL มาตรฐาน (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e)"),
+    BROTHER_PJL("brother_pjl", "Brother InkTank PJL Status (DCP-T500W / T420W / T520W)"),
+    CANON_CAPT_STATUS("canon_capt", "Canon CAPT Extended Status (LBP2900 / LBP3000 / LBP6000)"),
     EPSON_REMOTE("epson_remote", "Epson Remote Mode (EcoTank L3210 / L3110 / L3250)"),
     ;
 
@@ -75,9 +81,12 @@ data class HardwareMaintenanceGuide(
 object CanonMaintenance {
     const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
 
-    private val IVEC_PIDS = setOf(0x183A, 0x1839, 0x183B)
+    private const val NS_IVEC = "http://www.canon.com/ns/cmd/2008/07/common/"
+    private const val NS_VCN = "http://www.canon.com/ns/cmd/2008/07/canon/"
+
+    private val IVEC_PIDS = setOf(0x183A, 0x1839, 0x183B, 0x183D)
     private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
-    private val NCCE_MODEL_REGEX = Regex("G[1234]0[267]0|TS3[34]\\d\\d|TR4[56]\\d\\d", RegexOption.IGNORE_CASE)
+    private val NCCE_MODEL_REGEX = Regex("G[1234]0[2367]\\d|TS3[34]\\d\\d|TR4[567]\\d\\d", RegexOption.IGNORE_CASE)
     private val HP_LASER_REGEX = Regex("LASERJET.*(?:M12|P1102|P1566|P1606)", RegexOption.IGNORE_CASE)
     private val EPSON_ECOTANK_REGEX = Regex(
         "ECOTANK|EPSON.*L\\d{3,4}|\\b(?:L(?:120|130|200|210|220|310|36[05]|38[05]|405|455|565)|L111\\d|L12[15]\\d|L31[0156]\\d|L32[0156]\\d|L35[56]\\d|L41[56]\\d|L426\\d|L519\\d|L529\\d|ET-[1234]\\d{3})\\b",
@@ -86,6 +95,9 @@ object CanonMaintenance {
     private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
 
     fun isUnsupportedNcceModel(detected: DetectedPrinterInfo): Boolean {
+        if (detected.isUnsupportedUfriiModel) {
+            return true
+        }
         if (detected.profile.protocolFamily != PrinterProtocolFamily.CANON_BJRASTER3) {
             return false
         }
@@ -93,12 +105,22 @@ object CanonMaintenance {
             NCCE_MODEL_REGEX.containsMatchIn(detected.modelName)
     }
 
+    fun unsupportedModelReasonThai(detected: DetectedPrinterInfo): String? {
+        if (!isUnsupportedNcceModel(detected)) return null
+        if (detected.isUnsupportedUfriiModel) {
+            return "เครื่อง Canon รุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล UFR-II LT (LIPSLX/CPCA) แบบปิด ซึ่งยังไม่รองรับในเวอร์ชันนี้ — รองรับเครื่องเลเซอร์ Canon ตระกูล CAPT (LBP2900 / LBP3000 / LBP3010 / LBP6000)"
+        }
+        return "เครื่องรุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้"
+    }
+
     fun isActionSupported(
         action: MaintenanceAction,
         resolvedProtocol: MaintenanceProtocol,
     ): Boolean {
         if (resolvedProtocol == MaintenanceProtocol.HP_PJL ||
-            resolvedProtocol == MaintenanceProtocol.LASER_PJL
+            resolvedProtocol == MaintenanceProtocol.LASER_PJL ||
+            resolvedProtocol == MaintenanceProtocol.BROTHER_PJL ||
+            resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS
         ) {
             return action == MaintenanceAction.STATUS_REFRESH
         }
@@ -112,6 +134,10 @@ object CanonMaintenance {
                 action == MaintenanceAction.NOZZLE_CHECK ||
                 action == MaintenanceAction.CLEAN_REGULAR ||
                 action == MaintenanceAction.CLEAN_DEEP
+        }
+        if (resolvedProtocol == MaintenanceProtocol.IVEC_XML_V2) {
+            return action != MaintenanceAction.QUIET_MODE_ON &&
+                action != MaintenanceAction.QUIET_MODE_OFF
         }
         return true
     }
@@ -127,6 +153,12 @@ object CanonMaintenance {
         if (resolvedProtocol == MaintenanceProtocol.LASER_PJL) {
             return "เครื่องพิมพ์เลเซอร์ขาวดำ (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e) ใช้ผงหมึกแห้ง จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ PJL และดูคู่มือไฟ LED / แก้กระดาษติดด้านล่าง"
         }
+        if (resolvedProtocol == MaintenanceProtocol.BROTHER_PJL) {
+            return "เครื่องพิมพ์แทงก์ Brother InkTank (DCP-T500W / T420W / T520W) ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — ให้กดเมนูบนตัวเครื่อง (Menu -> Ink -> Cleaning หรือปุ่ม Stop + Mono/Color) ตามคู่มือด้านล่าง (รองรับการอ่านสถานะ PJL)"
+        }
+        if (resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS) {
+            return "เครื่องพิมพ์เลเซอร์ Canon CAPT (LBP2900 / LBP3000 / LBP6000) ใช้ผงหมึกแห้ง (Canon 303 / 312 / 325) จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ CAPT และดูคู่มือไฟ LED / แก้กระดาษติดด้านล่าง"
+        }
         if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
             val epsonHint = when (action) {
                 MaintenanceAction.CLEAN_DEEP -> "Epson EcoTank ใช้คำสั่ง 'ล้างหัวพิมพ์ปกติ' ผ่าน USB เพื่อล้างทั้ง 4 สี; หากเส้นยังขาดรุนแรงให้ดูวิธีทำ Power Cleaning (พักเครื่อง 12 ชม.) ในคู่มือหน้าเครื่องด้านล่าง"
@@ -137,6 +169,9 @@ object CanonMaintenance {
                 else -> "โปรดดูคู่มือปุ่มกดหน้าเครื่อง Epson EcoTank ด้านล่าง"
             }
             return "Epson Remote Mode ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — $epsonHint"
+        }
+        if (resolvedProtocol == MaintenanceProtocol.IVEC_XML_V2) {
+            return "โปรโตคอล IVEC XML V2 ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — กรุณาตั้งค่าผ่านหน้าจอ/ปุ่มบนเครื่องพิมพ์หรือ Web UI ของเครื่องแทน"
         }
         val buttonHint = when (action) {
             MaintenanceAction.ROLLER_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 6 แทน"
@@ -163,8 +198,25 @@ object CanonMaintenance {
         ) {
             return MaintenanceProtocol.LASER_PJL
         }
+        if (profile.protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_PWG ||
+            profile.protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_BRJPC
+        ) {
+            return MaintenanceProtocol.BROTHER_PJL
+        }
+        if (profile.protocolFamily == PrinterProtocolFamily.CANON_CAPT) {
+            return MaintenanceProtocol.CANON_CAPT_STATUS
+        }
         if (profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR) {
             return MaintenanceProtocol.EPSON_REMOTE
+        }
+        if (profile.protocolFamily == PrinterProtocolFamily.CANON_IVEC_PWG) {
+            return when (override) {
+                MaintenanceProtocol.IVEC_XML_V2,
+                MaintenanceProtocol.IVEC_XML,
+                MaintenanceProtocol.BJL_CLASSIC,
+                -> override
+                else -> MaintenanceProtocol.IVEC_XML_V2
+            }
         }
         if (override != MaintenanceProtocol.AUTO) return override
         return if (
@@ -182,13 +234,15 @@ object CanonMaintenance {
         action: MaintenanceAction,
         inkGroup: InkGroup = InkGroup.ALL,
         resolvedProtocol: MaintenanceProtocol,
-        jobId: String = "00000001",
+        jobId: String? = null,
     ): ByteArray {
         if (action == MaintenanceAction.STATUS_REFRESH) {
             return when (resolvedProtocol) {
                 MaintenanceProtocol.HP_PJL,
                 MaintenanceProtocol.LASER_PJL,
+                MaintenanceProtocol.BROTHER_PJL,
                 -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+                MaintenanceProtocol.CANON_CAPT_STATUS -> CaptPackets.encode(CaptPackets.CHKXSTATUS)
                 MaintenanceProtocol.EPSON_REMOTE -> EpsonRemoteCommands.STATUS_QUERY
                 else -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
             }
@@ -218,20 +272,65 @@ object CanonMaintenance {
             }
         }
 
+        val effectiveJobId = jobId ?: if (effectiveProtocol == MaintenanceProtocol.IVEC_XML_V2) {
+            CanonIvecPwgEncoder.JOB_ID_V2
+        } else {
+            CanonIvecPwgEncoder.JOB_ID_V1
+        }
+
         val out = ByteArrayOutputStream()
-        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML) {
+        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML_V2) {
+            val datetime = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date())
             val startXml =
-                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description></ivec:param_set></ivec:contents></cmd>"""
-            val startBytes = startXml.toByteArray(Charsets.US_ASCII)
-            val nulPadding = ByteArray(startBytes.size)
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="$NS_IVEC" xmlns:vcn="$NS_VCN"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$effectiveJobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description><vcn:host_environment>linux</vcn:host_environment></ivec:param_set></ivec:contents></cmd>"""
+            val jobConfigXml =
+                """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>SetJobConfiguration</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$effectiveJobId</ivec:jobID><ivec:mismatch_mode>none</ivec:mismatch_mode><ivec:datetime>$datetime</ivec:datetime></ivec:param_set></ivec:contents></cmd>"""
             val opXml = when (action) {
                 MaintenanceAction.NOZZLE_CHECK ->
-                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>TestPrint</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>nozzle_check</ivec:type><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>TestPrint</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>nozzle_check</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
                 MaintenanceAction.CLEAN_REGULAR,
                 MaintenanceAction.CLEAN_DEEP,
                 -> {
                     val cleanType = if (action == MaintenanceAction.CLEAN_DEEP) "deep" else "regular"
-                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>Cleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:inkgroup>${inkGroup.ivecValue}</ivec:inkgroup><ivec:type>$cleanType</ivec:type><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                    val effectiveInk = if (action == MaintenanceAction.CLEAN_DEEP && inkGroup == InkGroup.COLOR) {
+                        InkGroup.ALL.ivecValue
+                    } else {
+                        inkGroup.ivecValue
+                    }
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>Cleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:inkgroup>$effectiveInk</ivec:inkgroup><ivec:type>$cleanType</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                }
+                MaintenanceAction.ROLLER_CLEAN ->
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>RollerCleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>roller</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                MaintenanceAction.BOTTOM_PLATE_CLEAN ->
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>RollerCleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>platen</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                else -> throw IllegalArgumentException(
+                    unsupportedActionReasonThai(action, effectiveProtocol)
+                        ?: "Unsupported maintenance action $action for $effectiveProtocol",
+                )
+            }
+            val endXml =
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>EndJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+
+            out.write(startXml.toByteArray(Charsets.UTF_8))
+            out.write(jobConfigXml.toByteArray(Charsets.UTF_8))
+            out.write(opXml.toByteArray(Charsets.UTF_8))
+            out.write(endXml.toByteArray(Charsets.UTF_8))
+            return out.toByteArray()
+        }
+
+        if (effectiveProtocol == MaintenanceProtocol.IVEC_XML) {
+            val startXml =
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>StartJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$effectiveJobId</ivec:jobID><ivec:bidi>0</ivec:bidi><ivec:jobname/><ivec:username/><ivec:computername/><ivec:job_description><![CDATA[1]]></ivec:job_description></ivec:param_set></ivec:contents></cmd>"""
+            val startBytes = startXml.toByteArray(Charsets.US_ASCII)
+            val nulPadding = ByteArray(startBytes.size)
+            val opXml = when (action) {
+                MaintenanceAction.NOZZLE_CHECK ->
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>TestPrint</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:type>nozzle_check</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                MaintenanceAction.CLEAN_REGULAR,
+                MaintenanceAction.CLEAN_DEEP,
+                -> {
+                    val cleanType = if (action == MaintenanceAction.CLEAN_DEEP) "deep" else "regular"
+                    """<?xml version="1.0" encoding="utf-8"?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>Cleaning</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:inkgroup>${inkGroup.ivecValue}</ivec:inkgroup><ivec:type>$cleanType</ivec:type><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
                 }
                 else -> throw IllegalArgumentException(
                     unsupportedActionReasonThai(action, effectiveProtocol)
@@ -239,7 +338,7 @@ object CanonMaintenance {
                 )
             }
             val endXml =
-                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="http://www.canon.com/ns/cmd/2008/07/common/"><ivec:contents><ivec:operation>EndJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$jobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
+                """<?xml version="1.0" encoding="utf-8" ?><cmd xmlns:ivec="$NS_IVEC"><ivec:contents><ivec:operation>EndJob</ivec:operation><ivec:param_set servicetype="maintenance"><ivec:jobID>$effectiveJobId</ivec:jobID></ivec:param_set></ivec:contents></cmd>"""
 
             out.write(startBytes)
             out.write(nulPadding)
@@ -272,6 +371,131 @@ object CanonMaintenance {
         productId: Int = 0,
         modelName: String = "",
     ): HardwareMaintenanceGuide {
+        if (profile == CanonModelProfile.CANON_LBP2900_CAPT ||
+            productId in CanonModelDetector.CANON_CAPT_PIDS
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Canon Laser Shot LBP2900 / LBP3000 / LBP3010 / LBP6000 (CAPT Hi-SCoA)",
+                inkNoteThai = "หมายเหตุโทนเนอร์ Canon CAPT: LBP2900 / LBP2900B / LBP3000 ใช้ตลับ Canon 303 (CRG-303), LBP3010 / LBP3018 / LBP3050 / LBP3100 ใช้ตลับ Canon 312 (CRG-312), และ LBP6000 / LBP6018 ใช้ตลับ Canon 325 (CRG-325) — เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่ต้องล้างหัวพิมพ์ หากงานพิมพ์จางสามารถถอดตลับออกมาเขย่าซ้าย-ขวาเบาๆ 4–5 ครั้ง",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Ready สีเขียวติดนิ่ง",
+                        title = "เครื่องอุ่นตัวเสร็จและพร้อมพิมพ์ (Ready)",
+                        stepsThai = "สามารถสั่งพิมพ์ PDF, รูปภาพ หรือบัตรประชาชนแบบขาวดำ 600 DPI (หรือประหยัดผงหมึก Tonersave 300 DPI) ได้ทันที",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Paper / Alarm กระพริบหรือติดค้าง",
+                        title = "กระดาษหมด / ฝาเปิด / ไม่พบตลับผงหมึก",
+                        stepsThai = "1. ตรวจใส่กระดาษ A4 ในถาดป้อนด้านหน้าและดันตัวกั้นกระดาษให้พอดี จากนั้นกดปุ่ม Paper / Resume หน้าเครื่อง\n2. เปิดแล้วปิดฝาครอบด้านบนให้สนิท\n3. ตรวจว่าใส่ตลับ Canon 303 / 312 / 325 เข้าล็อกแน่นและดึงแถบซีลออกแล้ว",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้ไขกระดาษติด (Paper Jam)",
+                        title = "วิธีดึงกระดาษติดอย่างปลอดภัย",
+                        stepsThai = "เปิดฝาครอบด้านบนแล้วถอดตลับผงหมึก Canon 303 / 312 / 325 ออกก่อน จากนั้นค่อยๆ ดึงกระดาษที่ติดค้างออกด้วยสองมือ (ระวังชุดทำความร้อน Fuser ด้านในยังร้อนมาก) แล้วใส่ตลับกลับจนลงล็อกและปิดฝาให้สนิท",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "โหมด EconoMode / Tonersave",
+                        title = "ประหยัดผงหมึกบน 600 DPI",
+                        stepsThai = "เมื่อเลือก 'ประหยัดผงหมึก (EconoMode)' แอปจะเปิดบิต Tonersave บนตัวเครื่อง CAPT 600 DPI ให้โดยอัตโนมัติ ช่วยลดปริมาณผงหมึกที่ใช้กับเอกสารร่าง",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.BROTHER_INKTANK_T500W ||
+            productId in CanonModelDetector.BROTHER_INKTANK_BRJPC_PIDS
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Brother InkTank DCP-T500W / DCP-T300 / DCP-T700W / DCP-T510W (แทงก์ BT6000BK / BT5000)",
+                inkNoteThai = "หมายเหตุหมึกขวดแท้ Brother: รุ่น DCP-T300 / T500W / T700W / MFC-T800W ใช้หมึกขวด BT6000BK (ดำ) และ BT5000C / BT5000M / BT5000Y (สี) ส่วนรุ่น T310 / T510W / T710W ใช้ BTD60BK — แทงก์เติมด้านหน้าใช้การตรวจระดับด้วยตาเปล่า กรุณาดูช่องใสหน้าแทงก์และเติมก่อนถึงขีดล่างเพื่อป้องกันอากาศเข้าสายหมึก",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "Menu -> Ink -> Test Print",
+                        title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Print Quality Check)",
+                        stepsThai = "1. ใส่กระดาษ A4 ในถาดหน้า\n2. กดปุ่ม Menu บนตัวเครื่อง -> เลือก Ink -> Test Print -> เลือก Print Quality -> กด Mono Start หรือ Color Start",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Menu -> Ink -> Cleaning",
+                        title = "ล้างหัวพิมพ์ผ่านหน้าจอ LCD (Black / Color / All)",
+                        stepsThai = "กดปุ่ม Menu -> เลือก Ink -> Cleaning -> เลือกสีที่ต้องการล้าง (Black, Color หรือ All) แล้วกด Mono Start / Color Start — หากเส้นยังขาดให้ทำซ้ำได้ไม่เกิน 2–3 ครั้งแล้วพักเครื่อง",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Unable to Clean 46 / Machine Error 46",
+                        title = "แผ่นซับหมึกทิ้งเต็ม (Ink Absorber Pad Full)",
+                        stepsThai = "เครื่องแจ้งว่ากล่องซับหมึกทิ้งด้านในเต็มอายุการใช้งาน — งดสั่งล้างหัวพิมพ์ซ้ำ และติดต่อศูนย์บริการ Brother เพื่อเปลี่ยนแผ่นซับหมึกและรีเซ็ตตัวนับ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้กระดาษติด (Paper Jam)",
+                        title = "ถอดถาดหน้าและเปิดฝาหลัง (Jam Clear Cover)",
+                        stepsThai = "ดึงถาดกระดาษด้านหน้าออกตรวจดูกระดาษค้าง และเปิดฝาหลัง (Jam Clear Cover) เพื่อดึงกระดาษที่ติดด้านหลังออกช้าๆ ด้วยสองมือ แล้วปิดฝาให้สนิท",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.BROTHER_INKTANK_T420W ||
+            productId in CanonModelDetector.BROTHER_INKTANK_PWG_PIDS
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Brother InkTank DCP-T420W / DCP-T520W / DCP-T720DW / DCP-T220 (แทงก์ BTD60BK / BT5000)",
+                inkNoteThai = "หมายเหตุหมึกขวดแท้ Brother: ตระกูล DCP-T220 / T230 / T420W / T430W / T520W / T720DW / T820DW ใช้หมึก BTD60BK (ดำ) และ BT5000C / BT5000M / BT5000Y (สี) — ควรสังเกตระดับน้ำหมึกผ่านช่องใสหน้าแทงก์สม่ำเสมอ คำเตือน: ไม่ควรสั่ง Purge / Ink Flush ถี่เกินความจำเป็นเพราะเปลืองหมึกมากและทำให้ซับหมึกเต็มเร็ว (Error 46)",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ปุ่มลัด DCP-T220 / DCP-T420W (ไม่มีจอ)",
+                        title = "เช็กหัวพิมพ์และล้างหัวพิมพ์ด้วยปุ่มหน้าเครื่อง",
+                        stepsThai = "• รุ่นไม่มีจอ (DCP-T220 / T420W): ใช้ปุ่มชุดคำสั่งบนแผงหน้าเครื่อง (Stop + Mono Start / Color Start หรือกดปุ่มถ่ายเอกสารตามคู่มือรุ่น) หรือสั่ง Maintenance ผ่านแอป Brother Mobile Connect\n• ข้อควรระวัง: หลีกเลี่ยงการทำ Ink Flush / Purge แรงซ้ำติดกันหลายครั้ง",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Menu -> Ink -> Test Print / Cleaning (รุ่นมีจอ)",
+                        title = "ล้างหัวพิมพ์บน DCP-T520W / DCP-T720DW / DCP-T820DW",
+                        stepsThai = "กดปุ่ม Menu -> Ink -> Test Print (ตรวจลายหัวพิมพ์) หรือ Cleaning (เลือก Black / Color / All) จากนั้นกดปุ่ม Start เพื่อเริ่มทำงาน",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Unable to Clean 46 / Machine Error 46",
+                        title = "คำเตือนแผ่นซับหมึกทิ้งเต็ม (Purge & Ink Flush Warning)",
+                        stepsThai = "หากจอ/ไฟเตือนขึ้น Error 46 แสดงว่าแผ่นซับหมึกทิ้งเต็มแล้ว ให้หยุดสั่ง Purge / Ink Flush ทันทีและนำเครื่องเปลี่ยนแผ่นซับหมึกที่ศูนย์บริการ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้กระดาษติด (Paper Jam)",
+                        title = "ถาดหน้า & ฝาหลัง Jam Clear Cover",
+                        stepsThai = "ดึงถาดกระดาษด้านหน้าและเปิดฝาหลัง Jam Clear Cover (รวมถึงฝาช่องป้อนกระดาษแผ่นเดียวด้านหลังในรุ่น T520W/T720DW) ค่อยๆ ดึงกระดาษออกสองมือแล้วกดปุ่ม Stop/Start เพื่อพิมพ์ต่อ",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.CANON_PIXMA_G3020_NCCE ||
+            productId in CanonModelDetector.CANON_IVEC_NCCE_PIDS ||
+            NCCE_MODEL_REGEX.containsMatchIn(modelName)
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Canon PIXMA G1020 / G2020 / G3020 / G3060 / TS3400 (PWG-over-IVEC)",
+                inkNoteThai = "หมายเหตุหมึก & ตลับซับหมึก Canon รุ่นใหม่: ตระกูล G1020 / G2020 / G3020 / G3060 ใช้หมึกขวด GI-71 (PGBK/C/M/Y) และใช้กล่องซับหมึกแบบถอดเปลี่ยนเองได้รุ่น MC-G02 (หรือ MC-G04 สำหรับ G1030 / G2030 / G3070) — รุ่นนี้รองรับการพิมพ์ PWG-over-IVEC และสั่งบำรุงรักษา IVEC XML V2 ผ่าน USB ได้ครบแล้ว (สำหรับ TS3300/TS3400 ใช้ตลับ PG-47 / CL-57)",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "สั่งผ่านแอป (IVEC V2)",
+                        title = "เช็กหัวพิมพ์ / ล้างหัวพิมพ์ / ล้างลูกยาง / เช็ดแผ่นรอง ผ่าน USB",
+                        stepsThai = "สามารถกดสั่งพิมพ์ลายเช็กหัวพิมพ์, ล้างปกติ, ล้างขั้นลึก, ล้างลูกยางดึงกระดาษ และเช็ดคราบหมึกแผ่นรองจากหน้าจอนี้ได้โดยตรง (หรือใช้เมนูรูปคีม/ไขควงบนจอ LCD หน้าเครื่อง)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Support Code 1700 / 1726",
+                        title = "กล่องซับหมึก MC-G02 / MC-G04 ใกล้เต็มหรือเต็มแล้ว",
+                        stepsThai = "เปิดฝาช่องใส่ตลับซับหมึกด้านหลัง/ข้างเครื่องตามรุ่น แล้วถอดกล่องซับหมึก MC-G02 หรือ MC-G04 (Replaceable Maintenance Cartridge) อันเดิมออกและใส่ตลับใหม่เข้าล็อก เครื่องจะรีเซ็ตตัวนับให้อัตโนมัติโดยไม่ต้องเข้าศูนย์",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Support Code 1688 / E16",
+                        title = "หมึกหมด / ตัวนับระดับหมึกครบกำหนด",
+                        stepsThai = "ตรวจดูระดับน้ำหมึกจริงที่แทงก์หน้าเครื่องและเติมหมึก GI-71 ให้เรียบร้อย จากนั้นกดปุ่ม Stop/Cancel บนตัวเครื่องค้างไว้ 5 วินาทีเพื่อรีเซ็ตตัวนับ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Ink Flush (ไล่อากาศสายหมึก)",
+                        title = "ใช้เมื่อมีฟองอากาศในท่อหมึกเท่านั้น",
+                        stepsThai = "หากท่อหมึกขาดช่วงมากสามารถเลือกคำสั่ง Ink Flush จากเมนูรูปเครื่องมือบนจอ LCD (ใช้หมึกมากและควรถอดตรวจกล่องซับหมึก MC-G02/MC-G04 หลังทำ)",
+                    ),
+                ),
+            )
+        }
+
         if (profile == CanonModelProfile.FUJI_XEROX_P115B) {
             return HardwareMaintenanceGuide(
                 familyTitle = "Fuji Xerox DocuPrint P115b / M115b / P225d / P265dw (PJL + 1030m)",

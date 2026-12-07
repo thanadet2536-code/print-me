@@ -138,10 +138,14 @@ fun MaintenanceScreen(
             override = selectedProtocol,
         )
     }
-    val isLaser = resolvedProtocol == MaintenanceProtocol.HP_PJL || resolvedProtocol == MaintenanceProtocol.LASER_PJL
+    val isLaser = resolvedProtocol == MaintenanceProtocol.HP_PJL ||
+        resolvedProtocol == MaintenanceProtocol.LASER_PJL ||
+        resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS
+    val isCaptStatus = resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS
+    val isBrotherPjl = resolvedProtocol == MaintenanceProtocol.BROTHER_PJL
     val isEpsonRemote = resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE
-    var guideExpanded by remember(activePrinter?.deviceKey, isLaser) {
-        mutableStateOf(activePrinter == null || isLaser)
+    var guideExpanded by remember(activePrinter?.deviceKey, isLaser, isBrotherPjl) {
+        mutableStateOf(activePrinter == null || isLaser || isBrotherPjl)
     }
 
     val guide = if (activePrinter != null) {
@@ -311,7 +315,8 @@ fun MaintenanceScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                "${activePrinter!!.detected.modelName} ใช้ระบบคำสั่งรุ่นใหม่ กรุณาใช้คู่มือกดปุ่มหน้าเครื่องด้านล่างแทน",
+                                CanonMaintenance.unsupportedModelReasonThai(activePrinter!!.detected)
+                                    ?: "${activePrinter.detected.modelName} ใช้ระบบคำสั่งรุ่นใหม่ กรุณาใช้คู่มือกดปุ่มหน้าเครื่องด้านล่างแทน",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -356,6 +361,8 @@ fun MaintenanceScreen(
             LiveTelemetryCard(
                 canSendUsb = canSendUsb,
                 isLaser = isLaser,
+                isCaptStatus = isCaptStatus,
+                isBrotherPjl = isBrotherPjl,
                 jobState = jobState,
                 onRefreshStatus = {
                     if (activePrinter != null && canSendUsb) {
@@ -364,7 +371,7 @@ fun MaintenanceScreen(
                 },
             )
 
-            if (!isLaser) {
+            if (!isLaser && !isBrotherPjl) {
                 // Deep Clean Cooldown & 24h Warning Banners
                 if (deepCleanRestRemainingSec > 0L) {
                     val mins = deepCleanRestRemainingSec / 60L
@@ -521,17 +528,21 @@ fun MaintenanceScreen(
                     }
                 }
 
-                // 3. Secondary Paper Feed & Quiet Mode Section
-                Text(
-                    if (isEpsonRemote) "ปุ่มกดหน้าเครื่อง & คำแนะนำเพิ่มเติม" else "การป้อนกระดาษ & โหมดเงียบ",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-
                 val rollerSupported = CanonMaintenance.isActionSupported(MaintenanceAction.ROLLER_CLEAN, resolvedProtocol)
                 val bottomPlateSupported = CanonMaintenance.isActionSupported(MaintenanceAction.BOTTOM_PLATE_CLEAN, resolvedProtocol)
                 val quietOnSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_ON, resolvedProtocol)
                 val quietOffSupported = CanonMaintenance.isActionSupported(MaintenanceAction.QUIET_MODE_OFF, resolvedProtocol)
+
+                // 3. Secondary Paper Feed & Quiet Mode Section
+                Text(
+                    when {
+                        isEpsonRemote -> "ปุ่มกดหน้าเครื่อง & คำแนะนำเพิ่มเติม"
+                        !quietOnSupported && !quietOffSupported -> "การป้อนกระดาษ & แผ่นรอง"
+                        else -> "การป้อนกระดาษ & โหมดเงียบ"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
 
                 if (!rollerSupported && !bottomPlateSupported && !quietOnSupported) {
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -651,6 +662,39 @@ fun MaintenanceScreen(
                         }
                     }
                 }
+            } else if (isBrotherPjl) {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            activePrinter?.effectiveProfile?.displayName ?: guide.familyTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            guide.inkNoteThai,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "Brother InkTank รองรับการอ่านสถานะผ่าน USB (PJL) — สำหรับการเช็กหัวพิมพ์และล้างหัวพิมพ์ให้กดเมนู/ปุ่มหน้าเครื่องตามคู่มือด้านล่าง",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        OutlinedButton(
+                            onClick = openHardwareGuide,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("ดูคู่มือล้างหัวพิมพ์หน้าเครื่อง Brother InkTank")
+                        }
+                    }
+                }
             } else {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
@@ -668,7 +712,7 @@ fun MaintenanceScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            "เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่จำเป็นต้องล้างหัวพิมพ์ — กดไอคอนรีเฟรชด้านบนเพื่อเช็กสถานะ PJL / โทนเนอร์",
+                            "เครื่องเลเซอร์ใช้ผงหมึกแห้ง จึงไม่จำเป็นต้องล้างหัวพิมพ์ — กดไอคอนรีเฟรชด้านบนเพื่อเช็กสถานะ ${if (isCaptStatus) "CAPT" else "PJL"} / โทนเนอร์",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -698,7 +742,11 @@ fun MaintenanceScreen(
                             Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Column {
                                 Text(
-                                    if (isLaser) "คู่มือไฟสถานะ / โทนเนอร์เครื่องเลเซอร์" else "คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ",
+                                    when {
+                                        isLaser -> "คู่มือไฟสถานะ / โทนเนอร์เครื่องเลเซอร์"
+                                        isBrotherPjl -> "คู่มือปุ่มหน้าเครื่อง / ล้างหัวพิมพ์ Brother InkTank"
+                                        else -> "คู่มือกดปุ่มหน้าเครื่อง / นับไฟกระพริบ"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -743,7 +791,15 @@ fun MaintenanceScreen(
                                         fallbackGuideProfile = CanonModelProfile.G2000_G2010
                                         fallbackGuideModelHint = "G2000"
                                     },
-                                    label = { Text("G2000 / G1000 (นับไฟ)") },
+                                    label = { Text("G2000 / G3000 (นับไฟ)") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.CANON_PIXMA_G3020_NCCE,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.CANON_PIXMA_G3020_NCCE
+                                        fallbackGuideModelHint = "G3020"
+                                    },
+                                    label = { Text("G2020 / G3020 / TS3400") },
                                 )
                                 FilterChip(
                                     selected = fallbackGuideProfile == CanonModelProfile.MP287,
@@ -800,6 +856,30 @@ fun MaintenanceScreen(
                                         fallbackGuideModelHint = "PCL 5e Laser"
                                     },
                                     label = { Text("PCL 5e Laser") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.BROTHER_INKTANK_T500W,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.BROTHER_INKTANK_T500W
+                                        fallbackGuideModelHint = "Brother DCP-T500W"
+                                    },
+                                    label = { Text("Brother T500W / T300") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.BROTHER_INKTANK_T420W,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.BROTHER_INKTANK_T420W
+                                        fallbackGuideModelHint = "Brother DCP-T420W"
+                                    },
+                                    label = { Text("Brother T420W / T520W") },
+                                )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.CANON_LBP2900_CAPT,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.CANON_LBP2900_CAPT
+                                        fallbackGuideModelHint = "Canon LBP2900"
+                                    },
+                                    label = { Text("Canon LBP2900 / LBP6000") },
                                 )
                             }
                         }
@@ -894,11 +974,28 @@ fun MaintenanceScreen(
                                 MaintenanceProtocol.AUTO,
                                 MaintenanceProtocol.LASER_PJL,
                             )
+                            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+                            PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
+                            -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.BROTHER_PJL,
+                            )
+                            PrinterProtocolFamily.CANON_CAPT -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.CANON_CAPT_STATUS,
+                            )
                             PrinterProtocolFamily.EPSON_ESCPR -> listOf(
                                 MaintenanceProtocol.AUTO,
                                 MaintenanceProtocol.EPSON_REMOTE,
                             )
-                            else -> listOf(
+                            PrinterProtocolFamily.CANON_IVEC_PWG -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.IVEC_XML_V2,
+                                MaintenanceProtocol.IVEC_XML,
+                            )
+                            PrinterProtocolFamily.CANON_BJRASTER3,
+                            null,
+                            -> listOf(
                                 MaintenanceProtocol.AUTO,
                                 MaintenanceProtocol.IVEC_XML,
                                 MaintenanceProtocol.BJL_CLASSIC,
@@ -938,6 +1035,8 @@ fun MaintenanceScreen(
 private fun LiveTelemetryCard(
     canSendUsb: Boolean,
     isLaser: Boolean,
+    isCaptStatus: Boolean = false,
+    isBrotherPjl: Boolean = false,
     jobState: ActivePrintJobState,
     onRefreshStatus: () -> Unit,
 ) {
@@ -954,7 +1053,11 @@ private fun LiveTelemetryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    if (isLaser) "สถานะเครื่อง & โทนเนอร์ (PJL)" else "สถานะเครื่อง & ระดับหมึกสด",
+                    when {
+                        isLaser -> "สถานะเครื่อง & โทนเนอร์ (${if (isCaptStatus) "CAPT" else "PJL"})"
+                        isBrotherPjl -> "สถานะเครื่อง Brother InkTank (PJL)"
+                        else -> "สถานะเครื่อง & ระดับหมึกสด"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -973,10 +1076,10 @@ private fun LiveTelemetryCard(
 
             if (status == null) {
                 Text(
-                    if (isLaser) {
-                        "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะเครื่องและผงหมึกจากเครื่องพิมพ์เลเซอร์"
-                    } else {
-                        "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านระดับหมึกและสถานะล่าสุดจากเครื่องพิมพ์"
+                    when {
+                        isLaser -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะเครื่องและผงหมึกจากเครื่องพิมพ์เลเซอร์"
+                        isBrotherPjl -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านสถานะล่าสุดจาก Brother InkTank ผ่าน USB PJL"
+                        else -> "แตะไอคอนรีเฟรชมุมขวาเพื่ออ่านระดับหมึกและสถานะล่าสุดจากเครื่องพิมพ์"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1039,7 +1142,7 @@ private fun LiveTelemetryCard(
                     )
                     if (!isLaser) {
                         Text(
-                            "หมายเหตุรุ่นแทงก์ (Canon G-Series / Epson EcoTank): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
+                            "หมายเหตุรุ่นแทงก์ (Canon G-Series / Epson EcoTank / Brother InkTank): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

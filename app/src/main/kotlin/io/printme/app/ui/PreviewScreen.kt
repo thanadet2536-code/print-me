@@ -441,7 +441,7 @@ fun PreviewScreen(
                 onGoHome = onGoHome,
             )
 
-            if (isNcceUnsupported) {
+            if (isNcceUnsupported && activePrinter != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier
@@ -459,7 +459,8 @@ fun PreviewScreen(
                             tint = MaterialTheme.colorScheme.error,
                         )
                         Text(
-                            "เครื่องพิมพ์รุ่นนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับในเวอร์ชันนี้ เพื่อป้องกันเครื่องพิมพ์รับคำสั่งผิดพลาด",
+                            CanonMaintenance.unsupportedModelReasonThai(activePrinter.detected)
+                                ?: "เครื่องพิมพ์รุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )

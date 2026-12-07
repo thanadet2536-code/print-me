@@ -88,6 +88,30 @@ class AppPrintOptionsTest {
         assertFalse(pcl5e.supportsQuietMode)
         assertFalse(pcl5e.defaultSafeBottomMargin)
 
+        val g3020 = CanonModelProfile.CANON_PIXMA_G3020_NCCE
+        assertEquals(PrinterProtocolFamily.CANON_IVEC_PWG, g3020.protocolFamily)
+        assertTrue(g3020.supportsColor)
+        assertFalse(g3020.supportsQuietMode)
+        assertFalse(g3020.defaultSafeBottomMargin)
+
+        val t500w = CanonModelProfile.BROTHER_INKTANK_T500W
+        assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_BRJPC, t500w.protocolFamily)
+        assertTrue(t500w.supportsColor)
+        assertFalse(t500w.supportsQuietMode)
+        assertFalse(t500w.defaultSafeBottomMargin)
+
+        val t420w = CanonModelProfile.BROTHER_INKTANK_T420W
+        assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_PWG, t420w.protocolFamily)
+        assertTrue(t420w.supportsColor)
+        assertFalse(t420w.supportsQuietMode)
+        assertFalse(t420w.defaultSafeBottomMargin)
+
+        val capt = CanonModelProfile.CANON_LBP2900_CAPT
+        assertEquals(PrinterProtocolFamily.CANON_CAPT, capt.protocolFamily)
+        assertFalse(capt.supportsColor)
+        assertFalse(capt.supportsQuietMode)
+        assertFalse(capt.defaultSafeBottomMargin)
+
         val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
         assertEquals(1, tonerBars.size)
         assertEquals("โทนเนอร์ดำ (Toner)", tonerBars[0].labelThai)

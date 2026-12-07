@@ -824,7 +824,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             PrintJobStateHolder.update {
                 it.copy(
                     finishedMessage = null,
-                    errorMessage = "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้",
+                    errorMessage = CanonMaintenance.unsupportedModelReasonThai(printer.detected)
+                        ?: "เครื่องรุ่นนี้ยังไม่รองรับการพิมพ์ในเวอร์ชันนี้",
                 )
             }
             return
@@ -903,7 +904,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             PrintJobStateHolder.update {
                 it.copy(
                     finishedMessage = null,
-                    errorMessage = "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับคำสั่งบำรุงรักษาผ่าน USB ในเวอร์ชันนี้",
+                    errorMessage = CanonMaintenance.unsupportedModelReasonThai(printer.detected)
+                        ?: "เครื่องรุ่นนี้ยังไม่รองรับคำสั่งบำรุงรักษาผ่าน USB ในเวอร์ชันนี้",
                 )
             }
             return

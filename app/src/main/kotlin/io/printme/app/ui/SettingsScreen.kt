@@ -288,17 +288,32 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    if (isSmartInstall) {
-                                        "อยู่ในโหมด HP Smart Install (CD-ROM) — กดสลับโหมดด้านล่าง"
-                                    } else {
-                                        "โปรไฟล์: ${activePrinter.effectiveProfile.displayName} • เชื่อมต่อ ${printers.size} เครื่อง"
+                                    when {
+                                        isSmartInstall -> "อยู่ในโหมด HP Smart Install (CD-ROM) — กดสลับโหมดด้านล่าง"
+                                        isNcce -> "ยังไม่รองรับในเวอร์ชันนี้ • ${activePrinter.effectiveProfile.displayName}"
+                                        else -> "โปรโตคอล: ${protocolSubtitle(activePrinter.effectiveProfile.protocolFamily)} • โปรไฟล์: ${activePrinter.effectiveProfile.displayName} • เชื่อมต่อ ${printers.size} เครื่อง"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSmartInstall) {
-                                        PrintMeStatusColors.WarningAmber
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isNcce -> PrintMeStatusColors.ErrorRed
+                                        isSmartInstall -> PrintMeStatusColors.WarningAmber
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
+                                )
+                            }
+                        }
+
+                        if (isNcce) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = CanonMaintenance.unsupportedModelReasonThai(activePrinter.detected)
+                                        ?: "เครื่องรุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp),
                                 )
                             }
                         }
@@ -728,4 +743,17 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
         }
     }
+}
+
+private fun protocolSubtitle(family: PrinterProtocolFamily): String = when (family) {
+    PrinterProtocolFamily.CANON_BJRASTER3 -> "Canon BJRaster3"
+    PrinterProtocolFamily.CANON_IVEC_PWG -> "PWG-over-IVEC"
+    PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> "HP ZjStream"
+    PrinterProtocolFamily.EPSON_ESCPR -> "Epson ESC/P-R"
+    PrinterProtocolFamily.BROTHER_BRLASER -> "brlaser 1030m"
+    PrinterProtocolFamily.BROTHER_INKTANK_BRJPC -> "Brother InkTank BRJPC (T500W/T300)"
+    PrinterProtocolFamily.BROTHER_INKTANK_PWG -> "Brother InkTank PWG (T420W/T520W)"
+    PrinterProtocolFamily.SAMSUNG_QPDL -> "QPDL / SPL"
+    PrinterProtocolFamily.GENERIC_PCL5E -> "PCL 5e"
+    PrinterProtocolFamily.CANON_CAPT -> "Canon CAPT Hi-SCoA (LBP2900/3000/6000)"
 }

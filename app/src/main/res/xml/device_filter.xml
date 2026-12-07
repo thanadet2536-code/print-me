@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Canon Inc. (0x04A9 = 1193) -->
+    <!-- Canon Inc. (0x04A9 = 1193; PIXMA MP287 / G2000 / G2010 / G3000 / G3010 / G3020 / TS3400 / Laser Shot CAPT LBP2900-LBP6000) -->
     <usb-device vendor-id="1193" />
     <!-- Seiko Epson Corp. (0x04B8 = 1208; EcoTank L120 / L220 / L3110 / L3210 / L3250) -->
     <usb-device vendor-id="1208" />
     <!-- Fuji Xerox Co., Ltd. (0x0550 = 1360; DocuPrint P115b / M115b / P225d) -->
     <usb-device vendor-id="1360" />
-    <!-- Brother Industries, Ltd. (0x04F9 = 1273; HL-L2320D / HL-1110 / HL-1210W / DCP-1510) -->
+    <!-- Brother Industries, Ltd. (0x04F9 = 1273; Laser HL-L2320D / HL-1110 / DCP-1510 & InkTank DCP-T300 / T500W / T420W / T520W / T720DW) -->
     <usb-device vendor-id="1273" />
     <!-- HP LaserJet Pro ZjStream & HP Laser 107a/135a specific PIDs (0x03F0 = 1008; never bare vendor-id) -->
     <!-- ZjStream: M12a (37930), M12w (38186), P1102 (42), P1102w (810), P1566 (11031), P1606dn (554) -->

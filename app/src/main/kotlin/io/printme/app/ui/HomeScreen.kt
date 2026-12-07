@@ -900,7 +900,8 @@ private fun CompactActivePrinterCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "เครื่องรุ่นนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับการพิมพ์ผ่าน USB ในเวอร์ชันนี้",
+                        text = CanonMaintenance.unsupportedModelReasonThai(printer.detected)
+                            ?: "เครื่องรุ่นนี้ยังไม่รองรับการพิมพ์ผ่าน USB ในเวอร์ชันนี้",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(10.dp),

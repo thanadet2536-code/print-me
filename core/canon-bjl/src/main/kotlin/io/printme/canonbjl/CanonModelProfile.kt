@@ -41,8 +41,8 @@ enum class CanonModelProfile(
     ),
     G2000_G2010(
         id = "g2000_g2010",
-        displayName = "Canon PIXMA G2000 / G2010 (G1000/G1010)",
-        shortDescription = "G1000 / G1010 / G2000 / G2010 (7-slot KCMY, 9-byte ESC(P+FF, ESC(v)",
+        displayName = "Canon PIXMA G2000 / G2010 / G3000 / G3010",
+        shortDescription = "G1000 / G1010 / G2000 / G2010 / G3000 / G3010 / G4000 / G4010 (7-slot KCMY, 9-byte ESC(P+FF, ESC(v)",
         escTSlotCount = 7,
         escTSlotOrder = "KCMY",
         escTMonoOnlyKSlot = false,
@@ -248,6 +248,82 @@ enum class CanonModelProfile(
         protocolFamily = PrinterProtocolFamily.GENERIC_PCL5E,
         supportsColor = false,
         supportsQuietMode = false,
+    ),
+    CANON_PIXMA_G3020_NCCE(
+        id = "canon_pixma_g3020_ncce",
+        displayName = "Canon PIXMA G2020 / G3020 / G3060 / TS3400 (PWG-over-IVEC)",
+        shortDescription = "G1020 / G2020 / G3020 / G2060 / G3060 / G2070 / G3070 / TS3300 / TS3400 / TR4500 (PWG-over-IVEC)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = false,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.CANON_IVEC_PWG,
+        supportsColor = true,
+        supportsQuietMode = false,
+    ),
+    BROTHER_INKTANK_T500W(
+        id = "brother_inktank_t500w",
+        displayName = "Brother InkTank DCP-T500W / T300 / T700W / T510W",
+        shortDescription = "DCP-T300 / DCP-T500W / DCP-T700W / MFC-T800W / DCP-T310 / DCP-T510W / DCP-T710W (BRJPC สี/ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = false,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
+        supportsColor = true,
+        supportsQuietMode = false,
+    ),
+    BROTHER_INKTANK_T420W(
+        id = "brother_inktank_t420w",
+        displayName = "Brother InkTank DCP-T420W / T520W / T720DW / T220",
+        shortDescription = "DCP-T220 / T230 / T420W / T430W / T520W / T530DW / T720DW / T820DW (PWG Raster สี/ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = false,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+        supportsColor = true,
+        supportsQuietMode = false,
+    ),
+    CANON_LBP2900_CAPT(
+        id = "canon_lbp2900_capt",
+        displayName = "Canon Laser Shot LBP2900 / LBP3000 / LBP3010 / LBP6000",
+        shortDescription = "LBP2900 / LBP2900B / LBP3000 / LBP3010 / LBP3100 / LBP6000 / LBP6018 (CAPT Hi-SCoA ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = true,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = false,
+        protocolFamily = PrinterProtocolFamily.CANON_CAPT,
+        supportsColor = false,
+        supportsQuietMode = false,
     );
 
     fun escTHeaderBytes(mode: PrintMode): ByteArray {
@@ -311,6 +387,10 @@ data class DetectedPrinterInfo(
     val supportsBrLaser: Boolean = false,
     val supportsQpdl: Boolean = false,
     val supportsPcl5e: Boolean = false,
+    val supportsCanonIvecPwg: Boolean = false,
+    val supportsBrotherInkjet: Boolean = false,
+    val supportsCanonCapt: Boolean = false,
+    val isUnsupportedUfriiModel: Boolean = false,
 )
 
 object CanonModelDetector {
@@ -323,6 +403,14 @@ object CanonModelDetector {
     const val KYOCERA_VENDOR_ID = 0x0482
     const val RICOH_VENDOR_ID = 0x05CA
 
+    val CANON_IVEC_NCCE_PIDS = setOf(0x18A2, 0x18A3, 0x18B7, 0x18B8, 0x18BD, 0x18BF, 0x18C1, 0x18C3, 0x18F3, 0x18F4, 0x18F5)
+    val CANON_CAPT_PIDS = setOf(0x2676, 0x266A, 0x26DA, 0x26DB, 0x271A)
+    val CANON_UFRII_UNSUPPORTED_PIDS = setOf(0x2771, 0x2796, 0x27C0)
+    val BROTHER_INKTANK_BRJPC_PIDS = setOf(0x0393, 0x0394, 0x0395, 0x0396, 0x040E, 0x040F, 0x0410, 0x0411, 0x0412, 0x0413)
+    val BROTHER_INKTANK_PWG_PIDS = setOf(
+        0x0465, 0x0466, 0x0467, 0x0468, 0x0469, 0x046A, 0x046B, 0x046C, 0x046D,
+        0x04D3, 0x04D4, 0x04D5, 0x04D6, 0x04D7, 0x04D8,
+    )
     val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A, 0x2B17, 0x022A)
     val HP_QPDL_107_PIDS = setOf(0xE82A, 0xE92A, 0xEA2A, 0xEB2A, 0xEC2A, 0xF22A)
     val HP_PCL5E_PIDS = setOf(0x1D17, 0x2C17, 0x5C17)
@@ -365,15 +453,27 @@ object CanonModelDetector {
         val sern = fields["SERN"].orEmpty()
 
         val hasNcce = cmds.any { it.equals("NCCe", ignoreCase = true) }
+        val hasIvec = cmds.any { it.equals("IVEC", ignoreCase = true) }
         val hasZjs = cmds.any { it.equals("ZJS", ignoreCase = true) }
         val hasEscpr = cmds.any {
             it.startsWith("ESCPR", ignoreCase = true) ||
                 it.equals("ESCPL2", ignoreCase = true)
         }
-        val hasBjr3 = cmds.isEmpty() || cmds.any {
+        val hasExplicitBjr3 = cmds.any {
             it.equals("BJRaster3", ignoreCase = true) ||
-                it.equals("IVEC", ignoreCase = true) ||
                 it.equals("BJL", ignoreCase = true)
+        }
+        val hasBjr3 = cmds.isEmpty() || hasExplicitBjr3
+        val hasCapt = cmds.any { it.equals("CAPT", ignoreCase = true) }
+        val hasUfrii = cmds.any {
+            it.equals("LIPSLX", ignoreCase = true) ||
+                it.equals("UFRII", ignoreCase = true) ||
+                it.equals("UFR2", ignoreCase = true) ||
+                it.equals("CPCA", ignoreCase = true)
+        } || cid.contains("UFRII", ignoreCase = true)
+        val hasPwgRasterCmd = cmds.any {
+            it.equals("PWGRASTER", ignoreCase = true) ||
+                it.equals("URF", ignoreCase = true)
         }
         val hasHbp = cmds.any {
             it.equals("HBP", ignoreCase = true) ||
@@ -412,7 +512,10 @@ object CanonModelDetector {
         val isRicohVendor = vendorId == RICOH_VENDOR_ID ||
             mfg.contains("RICOH", ignoreCase = true)
 
-        val isBrotherInkTank = Regex("""DCP-T|MFC-J|DCP-J""", RegexOption.IGNORE_CASE).containsMatchIn(mdl)
+        val isBrotherInkTank = Regex("""DCP-T|MFC-T|MFC-J|DCP-J""", RegexOption.IGNORE_CASE).containsMatchIn(mdl)
+        val isUnsupportedUfriiModel = ((isCanonVendor || vendorId == 0) && productId in CANON_UFRII_UNSUPPORTED_PIDS) ||
+            Regex("""\bLBP[-\s]?(?:6020|6030[A-Z]*|6230[A-Z]*)\b""", RegexOption.IGNORE_CASE).containsMatchIn(mdl) ||
+            (isCanonVendor && hasUfrii)
 
         val (profile, source) = matchByPid(vendorId, productId)
             ?.takeUnless { it == CanonModelProfile.BROTHER_LASER && isBrotherInkTank }
@@ -424,6 +527,7 @@ object CanonModelDetector {
                 isFujiXeroxVendor = isFujiXeroxVendor,
                 isRicohVendor = isRicohVendor,
                 isBrotherInkTank = isBrotherInkTank,
+                isUnsupportedUfriiModel = isUnsupportedUfriiModel,
             )?.let { it to "Device ID ($mdl)" }
             ?: when {
                 hasZjs && isHpVendor -> CanonModelProfile.HP_LASERJET_PRO_M12A to "Device ID (CMD:ZJS)"
@@ -431,22 +535,34 @@ object CanonModelDetector {
                     CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL to "Device ID (CMD:QPDL/SPL)"
                 hasHbp && isFujiXeroxVendor ->
                     CanonModelProfile.FUJI_XEROX_P115B to "Device ID (CMD:HBP)"
+                isBrotherVendor && isBrotherInkTank && (cid.contains("Generic Jpeg", ignoreCase = true) || (!hasPwgRasterCmd && hasHbp)) ->
+                    CanonModelProfile.BROTHER_INKTANK_T500W to "Device ID (Brother InkTank BRJPC)"
+                isBrotherVendor && isBrotherInkTank && (hasPwgRasterCmd || (!cid.contains("Generic Jpeg", ignoreCase = true) && !hasHbp)) ->
+                    CanonModelProfile.BROTHER_INKTANK_T420W to "Device ID (Brother InkTank PWG)"
                 hasHbp && !isBrotherInkTank && (isBrotherVendor || (!isCanonVendor && !isEpsonVendor && !isHpVendor)) ->
                     CanonModelProfile.BROTHER_LASER to "Device ID (CMD:HBP)"
                 hasPcl5e && !isBrotherInkTank && !isCanonVendor && !isEpsonVendor ->
                     CanonModelProfile.PCL5E_LASER to "Device ID (CMD:PCL5e)"
                 hasEscpr && isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "Device ID (CMD:ESCPR)"
                 isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "USB VID 0x04B8 (Epson ESC/P-R)"
+                isCanonVendor && hasCapt && !isUnsupportedUfriiModel ->
+                    CanonModelProfile.CANON_LBP2900_CAPT to "Device ID (CMD:CAPT)"
+                isCanonVendor && hasNcce && hasIvec && !hasExplicitBjr3 && !isUnsupportedUfriiModel ->
+                    CanonModelProfile.CANON_PIXMA_G3020_NCCE to "Device ID (CMD:NCCe,IVEC)"
                 else -> null
             }
             ?: (CanonModelProfile.G2000_G2010 to "ค่าเริ่มต้น (Canon G2000/G2010)")
 
         val isCanonProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3
+        val isCanonIvecPwgProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_IVEC_PWG
         val isHpProtocol = profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
         val isEpsonProtocol = profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
         val isBrLaserProtocol = profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER
+        val isBrotherInkjetProtocol = profile.protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_PWG ||
+            profile.protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_BRJPC
         val isQpdlProtocol = profile.protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL
         val isPcl5eProtocol = profile.protocolFamily == PrinterProtocolFamily.GENERIC_PCL5E
+        val isCaptProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_CAPT
 
         return DetectedPrinterInfo(
             vendorId = vendorId,
@@ -455,7 +571,10 @@ object CanonModelDetector {
             manufacturer = mfg.ifBlank {
                 when {
                     isFujiXeroxVendor || profile == CanonModelProfile.FUJI_XEROX_P115B -> "Fuji Xerox"
-                    isBrotherVendor || profile == CanonModelProfile.BROTHER_LASER -> "Brother"
+                    isBrotherVendor ||
+                        profile == CanonModelProfile.BROTHER_LASER ||
+                        profile == CanonModelProfile.BROTHER_INKTANK_T500W ||
+                        profile == CanonModelProfile.BROTHER_INKTANK_T420W -> "Brother"
                     isSamsungVendor -> "Samsung"
                     isKyoceraVendor -> "Kyocera"
                     isRicohVendor -> "Ricoh"
@@ -471,14 +590,32 @@ object CanonModelDetector {
             serial = sern,
             profile = profile,
             matchedBy = source,
-            isNewerNcceModel = isCanonProtocol && hasNcce,
+            isNewerNcceModel = (isCanonProtocol || isCanonIvecPwgProtocol) && hasNcce,
             supportsBjraster3 = isCanonProtocol && hasBjr3,
             supportsZjStream = isHpProtocol || hasZjs,
             supportsEscpr = isEpsonProtocol || hasEscpr,
             supportsBrLaser = isBrLaserProtocol || (hasHbp && !isBrotherInkTank),
             supportsQpdl = isQpdlProtocol || hasQpdl,
             supportsPcl5e = isPcl5eProtocol || (hasPcl5e && !isBrotherInkTank),
+            supportsCanonIvecPwg = isCanonIvecPwgProtocol,
+            supportsBrotherInkjet = isBrotherInkjetProtocol,
+            supportsCanonCapt = isCaptProtocol || (hasCapt && !isUnsupportedUfriiModel),
+            isUnsupportedUfriiModel = isUnsupportedUfriiModel,
         )
+    }
+
+    fun resolveCaptVariant(productId: Int, modelName: String): CanonCaptModelVariant {
+        val m = modelName.uppercase()
+        return when {
+            productId == 0x271A || Regex("""\bLBP[-\s]?(?:6000|6018)\b""").containsMatchIn(m) ->
+                CanonCaptModelVariant.LBP6000
+            productId == 0x266A || Regex("""\bLBP[-\s]?3000\b""").containsMatchIn(m) ->
+                CanonCaptModelVariant.LBP3000
+            productId in setOf(0x26DA, 0x26DB) ||
+                Regex("""\bLBP[-\s]?(?:3010|3018|3050|3100|3108|3150)\b""").containsMatchIn(m) ->
+                CanonCaptModelVariant.LBP3010
+            else -> CanonCaptModelVariant.LBP2900
+        }
     }
 
     private fun matchByPid(vendorId: Int, pid: Int): CanonModelProfile? = when {
@@ -493,6 +630,8 @@ object CanonModelDetector {
             else -> null
         }
         vendorId == BROTHER_VENDOR_ID -> when (pid) {
+            in BROTHER_INKTANK_BRJPC_PIDS -> CanonModelProfile.BROTHER_INKTANK_T500W
+            in BROTHER_INKTANK_PWG_PIDS -> CanonModelProfile.BROTHER_INKTANK_T420W
             in BROTHER_LASER_PIDS -> CanonModelProfile.BROTHER_LASER
             else -> null
         }
@@ -506,12 +645,15 @@ object CanonModelDetector {
         }
         vendorId == CANON_VENDOR_ID || vendorId == 0 -> when (pid) {
             0x1746 -> CanonModelProfile.MP287 // PIXMA MP280 / MP287
-            0x1795, 0x183A, 0x1796, 0x1839, 0x181D -> CanonModelProfile.G2000_G2010 // G2000, G2010, G1000, G1010, G4000
+            0x1794, 0x1795, 0x1796, 0x181D, 0x1839, 0x183A, 0x183B, 0x183D ->
+                CanonModelProfile.G2000_G2010 // G3000, G2000, G1000, G4000, G1010, G2010, G3010, G4010
             0x1741, 0x173A, 0x1747, 0x173E, 0x1748 -> CanonModelProfile.IP2700 // iP2700, MP250, MP270, MP490, MP495
             0x175F -> CanonModelProfile.MP230 // MP230 / MP237
             0x176C, 0x176D, 0x177C -> CanonModelProfile.MG2400 // MG2400, MG2500, P200
-            0x1794, 0x180B, 0x180C -> CanonModelProfile.MG2900 // G3000, MG3000, E470
-            0x183B -> CanonModelProfile.E3100
+            0x180B, 0x180C -> CanonModelProfile.MG2900 // MG3000, E470
+            0x1827, 0x1828 -> CanonModelProfile.E3100 // TS3100, E3100
+            in CANON_IVEC_NCCE_PIDS -> CanonModelProfile.CANON_PIXMA_G3020_NCCE
+            in CANON_CAPT_PIDS -> CanonModelProfile.CANON_LBP2900_CAPT
             else -> null
         }
         else -> null
@@ -524,6 +666,7 @@ object CanonModelDetector {
         isFujiXeroxVendor: Boolean = false,
         isRicohVendor: Boolean = false,
         isBrotherInkTank: Boolean = false,
+        isUnsupportedUfriiModel: Boolean = false,
     ): CanonModelProfile? {
         val m = mdl.uppercase()
         if (m.isBlank()) return null
@@ -543,6 +686,14 @@ object CanonModelDetector {
         }
         if (isFxModelHint && Regex("""\b(?:P255|P355|M355|P455)""").containsMatchIn(m)) {
             return CanonModelProfile.PCL5E_LASER
+        }
+
+        if (Regex("""\b(?:DCP-T(?:300|310|500W?|510W?|700W?|710W?)|MFC-T(?:800W?|810W?|910(?:DW|W)?))\b""").containsMatchIn(m)) {
+            return CanonModelProfile.BROTHER_INKTANK_T500W
+        }
+
+        if (Regex("""\b(?:DCP-T(?:220|225|230|420W?|425W?|426W?|430W?|520W?|525W?|530(?:DW|W)?|720(?:DW|W)?|730(?:DW|W)?|820(?:DW|W)?|830(?:DW|W)?)|MFC-T(?:580(?:DW|W)?|920(?:DW|W)?|930(?:DW|W)?))\b""").containsMatchIn(m)) {
+            return CanonModelProfile.BROTHER_INKTANK_T420W
         }
 
         if (!isBrotherInkTank &&
@@ -574,13 +725,19 @@ object CanonModelDetector {
         ) {
             return CanonModelProfile.EPSON_ECOTANK_L3210
         }
+
         return when {
+            !isUnsupportedUfriiModel &&
+                Regex("""\bLBP[-\s]?(?:2900B?|3000|3010|3018|3050|3100|3108|3150|6000|6018)\b""").containsMatchIn(m) ->
+                CanonModelProfile.CANON_LBP2900_CAPT
+            Regex("""\b(?:G[1234]0[2367]\d|G[56]\d\d|E3[346]\d\d|TS(?:[23]\d\d|3[34567]\d\d)|TR4[567]\d\d)\b""").containsMatchIn(m) ->
+                CanonModelProfile.CANON_PIXMA_G3020_NCCE
             Regex("""MP28\d""").containsMatchIn(m) -> CanonModelProfile.MP287
-            Regex("""G[124]0[01]\d|G2000|G2010|G1000|G1010""").containsMatchIn(m) -> CanonModelProfile.G2000_G2010
+            Regex("""\bG[1234]0[01]\d\b""").containsMatchIn(m) -> CanonModelProfile.G2000_G2010
             Regex("""IP27\d\d|MP2[57]\d|MP49\d|MX[34]\d\d""").containsMatchIn(m) -> CanonModelProfile.IP2700
             Regex("""MP23\d""").containsMatchIn(m) -> CanonModelProfile.MP230
             Regex("""MG2[45]\d\d|P20\d""").containsMatchIn(m) -> CanonModelProfile.MG2400
-            Regex("""MG29\d\d|MG30\d\d|E4[678]\d|G300\d""").containsMatchIn(m) -> CanonModelProfile.MG2900
+            Regex("""\b(?:MG29\d\d|MG30\d\d|E4[678]\d)\b""").containsMatchIn(m) -> CanonModelProfile.MG2900
             Regex("""E31\d\d|TS31\d\d""").containsMatchIn(m) -> CanonModelProfile.E3100
             else -> null
         }
