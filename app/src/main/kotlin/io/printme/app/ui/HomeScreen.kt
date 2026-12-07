@@ -762,13 +762,13 @@ private fun NoPrinterCard(onRefreshUsb: () -> Unit) {
                 Text("ยังไม่ได้เชื่อมต่อเครื่องพิมพ์ USB", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
             Text(
-                "เสียบสาย USB OTG เข้ากับ Canon PIXMA MP287, G2000, G2010 (หรือรุ่นใกล้เคียง) และเปิดสวิตช์เครื่องพิมพ์ จากนั้นกด 'อนุญาต' เมื่อ Android ถามสิทธิ์ USB",
+                "1. เสียบสาย USB OTG ระหว่างมือถือกับเครื่องพิมพ์ Canon (MP287, G2000, G2010 หรือรุ่นใกล้เคียง)\n2. เปิดสวิตช์เครื่องพิมพ์\n3. กด 'อนุญาต' เมื่อ Android ถามสิทธิ์ USB",
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedButton(onClick = onRefreshUsb) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("ค้นหาเครื่องพิมพ์ USB")
+                Text("เชื่อมต่อเครื่องพิมพ์")
             }
         }
     }
