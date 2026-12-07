@@ -164,6 +164,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _idCardBackUri = MutableStateFlow<Uri?>(null)
     val idCardBackUri: StateFlow<Uri?> = _idCardBackUri.asStateFlow()
 
+    private var updateCheckJob: Job? = null
+    private var updateInstallJob: Job? = null
     private var deepCleanTickerJob: Job? = null
     private var previewJob: Job? = null
     private var previewSeq = 0L
@@ -309,7 +311,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         val repo = _githubRepo.value.trim()
         if (repo.isBlank()) return
 
-        viewModelScope.launch {
+        updateCheckJob = viewModelScope.launch {
             prefs.setLastUpdateCheckMs(now)
             when (val res = AppUpdater.checkLatestRelease(repo, BuildConfig.VERSION_NAME)) {
                 is UpdateCheckResult.UpdateAvailable -> {
@@ -1033,10 +1035,18 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             lower.endsWith(".bmp")
     }
 
-    fun setGithubRepo(value: String) {
+    private fun setGithubRepo(value: String) {
+        val previous = normalizeGithubRepo(_githubRepo.value)
+        val next = normalizeGithubRepo(value)
+        if (!previous.equals(next, ignoreCase = true)) {
+            _availableUpdateBadge.value = null
+        }
         _githubRepo.value = value
         prefs.setGithubRepo(value)
     }
+
+    private fun normalizeGithubRepo(value: String): String =
+        value.trim().removePrefix("https://github.com/").trim('/')
 
     fun setAutoCheckUpdates(enabled: Boolean) {
         _autoCheckUpdates.value = enabled
@@ -1044,6 +1054,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun checkForUpdate(repoInput: String) {
+        if (updateInstallJob?.isActive == true) return
+        updateCheckJob?.cancel()
         val cleaned = repoInput.trim()
         setGithubRepo(cleaned)
         if (!BuildConfig.SELF_UPDATE_ENABLED || !AppUpdater.isSupported) {
@@ -1053,8 +1065,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             )
             return
         }
-        viewModelScope.launch {
-            _updateUi.value = UpdateUiState.Checking
+        _updateUi.value = UpdateUiState.Checking
+        updateCheckJob = viewModelScope.launch {
             prefs.setLastUpdateCheckMs(System.currentTimeMillis())
             when (val res = AppUpdater.checkLatestRelease(cleaned, BuildConfig.VERSION_NAME)) {
                 is UpdateCheckResult.UpdateAvailable -> {
@@ -1078,8 +1090,10 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             )
             return
         }
-        viewModelScope.launch {
-            _updateUi.value = UpdateUiState.Downloading(release, 0)
+        if (updateCheckJob?.isActive == true || updateInstallJob?.isActive == true) return
+        if (release != _availableUpdateBadge.value) return
+        _updateUi.value = UpdateUiState.Downloading(release, 0)
+        updateInstallJob = viewModelScope.launch {
             when (
                 val res = AppUpdater.downloadAndInstall(appContext, release) { pct ->
                     _updateUi.value = UpdateUiState.Downloading(release, pct)
@@ -1103,7 +1117,10 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetUpdateState() {
-        _updateUi.value = UpdateUiState.Idle
+        val current = _updateUi.value
+        if (current !is UpdateUiState.Checking && current !is UpdateUiState.Downloading) {
+            _updateUi.value = UpdateUiState.Idle
+        }
     }
 
     companion object {

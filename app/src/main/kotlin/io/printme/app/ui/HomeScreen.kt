@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.printme.app.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +63,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -124,19 +128,16 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("PrintMe", fontWeight = FontWeight.Bold)
                         Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Text(
-                                text = "ไร้โฆษณา",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
                         }
+                        Text("PrintMe", fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
@@ -151,212 +152,245 @@ fun HomeScreen(
             )
         },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(bottom = contentPadding.calculateBottomPadding())
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            if (isGithubUpdaterEnabled && availableUpdateBadge != null) {
-                UpdateAlertBanner(
-                    release = availableUpdateBadge,
-                    onOpenUpdateDialog = onOpenUpdateDialog,
-                )
-            }
-
-            // Compact Top Printer + Ink Card
-            if (activePrinter == null) {
-                CompactNoPrinterCard(
-                    onOpenPrinterSelector = onOpenPrinterSelector,
-                    onRefreshUsb = onRefreshUsb,
-                )
-            } else {
-                CompactActivePrinterCard(
-                    printer = activePrinter,
-                    printerCount = printers.size,
+            Column(
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                JobStatusBanner(
                     jobState = jobState,
-                    isProbingStatus = isProbingStatus,
-                    deepCleanRestRemainingSec = deepCleanRestRemainingSec,
-                    onRefreshPrinterStatus = onRefreshPrinterStatus,
-                    onOpenPrinterSelector = onOpenPrinterSelector,
-                    onOpenMaintenance = onOpenMaintenance,
-                    onRequestPermission = { onRequestUsbPermission(activePrinter) },
-                    onSwitchSmartInstall = { onSwitchSmartInstall(activePrinter) },
+                    onCancel = onCancelPrint,
+                    onDismiss = onDismissJobBanner,
+                    onClearQueue = onClearQueue,
                 )
-            }
+                NewPrintActions(onPickPdf = onPickPdf, onPickImage = onPickImage)
 
-            JobStatusBanner(
-                jobState = jobState,
-                onCancel = onCancelPrint,
-                onDismiss = onDismissJobBanner,
-                onClearQueue = onClearQueue,
-            )
-
-            // Main Print Actions (visible immediately above the fold)
-            Text(
-                "เริ่มสั่งพิมพ์",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ActionTile(
-                    title = "พิมพ์ PDF",
-                    subtitle = "เอกสารหลายหน้า / 2 หน้าแผ่นเดียว",
-                    icon = Icons.Default.PictureAsPdf,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    iconContainer = MaterialTheme.colorScheme.primaryContainer,
-                    onClick = onPickPdf,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-                ActionTile(
-                    title = "พิมพ์รูปภาพ",
-                    subtitle = "เลือกจากอัลบั้มรูปภาพ",
-                    icon = Icons.Default.Image,
-                    iconTint = MaterialTheme.colorScheme.secondary,
-                    iconContainer = MaterialTheme.colorScheme.secondaryContainer,
-                    onClick = onPickImage,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                )
-            }
-
-            ElevatedCard(
-                onClick = onOpenIdCard,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Badge,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "ถ่ายเอกสารบัตรประชาชน",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            "ถ่ายรูปหรือเลือกรูป หน้า–หลัง ลง A4 แผ่นเดียว",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                HomeSectionTitle("เครื่องพิมพ์")
+                if (activePrinter == null) {
+                    CompactNoPrinterCard(
+                        onOpenPrinterSelector = onOpenPrinterSelector,
+                        onRefreshUsb = onRefreshUsb,
+                    )
+                } else {
+                    CompactActivePrinterCard(
+                        printer = activePrinter,
+                        printerCount = printers.size,
+                        jobState = jobState,
+                        isProbingStatus = isProbingStatus,
+                        deepCleanRestRemainingSec = deepCleanRestRemainingSec,
+                        onRefreshPrinterStatus = onRefreshPrinterStatus,
+                        onOpenPrinterSelector = onOpenPrinterSelector,
+                        onOpenMaintenance = onOpenMaintenance,
+                        onRequestPermission = { onRequestUsbPermission(activePrinter) },
+                        onSwitchSmartInstall = { onSwitchSmartInstall(activePrinter) },
                     )
                 }
-            }
 
-            OutlinedCard(
-                onClick = onOpenTestPage,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Print,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "พิมพ์หน้าทดสอบ",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "เช็กสีและแนวขอบล่างก่อนพิมพ์จริง",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // Conditional Battery Alert ONLY when OS still restricts background work
-            if (!isBatteryUnrestricted) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                HomeSectionTitle("เครื่องมือพิมพ์")
+                ElevatedCard(
+                    onClick = onOpenIdCard,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Badge,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "ถ่ายเอกสารบัตรประชาชน",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "ถ่ายรูปหรือเลือกรูป หน้า–หลัง ลง A4 แผ่นเดียว",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                OutlinedCard(
+                    onClick = onOpenTestPage,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            Icons.Default.BatteryAlert,
+                            Icons.Default.Print,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
-                        Text(
-                            text = "เปิดสิทธิ์แบตเตอรี่ไม่จำกัด เพื่อให้พิมพ์ต่อได้ตอนปิดหน้าจอ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f),
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "พิมพ์หน้าทดสอบ",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "เช็กสีและแนวขอบล่างก่อนพิมพ์จริง",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = onOpenBatterySettings) {
-                            Text("ตั้งค่า")
+                    }
+                }
+
+                if (isGithubUpdaterEnabled && availableUpdateBadge != null) {
+                    UpdateAlertBanner(
+                        release = availableUpdateBadge,
+                        onOpenUpdateDialog = onOpenUpdateDialog,
+                    )
+                }
+
+                if (!isBatteryUnrestricted) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.BatteryAlert,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "เปิดสิทธิ์แบตเตอรี่ไม่จำกัด เพื่อให้พิมพ์ต่อได้ตอนปิดหน้าจอ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onOpenBatterySettings) {
+                                Text("ตั้งค่า")
+                            }
                         }
                     }
                 }
-            }
 
-            // Conditional Recent Print History (up to 2 items + link to Settings)
-            if (printHistory.isNotEmpty()) {
-                CompactPrintHistoryCard(
-                    history = printHistory,
-                    onViewAll = onOpenSettings,
+                if (printHistory.isNotEmpty()) {
+                    CompactPrintHistoryCard(
+                        history = printHistory,
+                        onViewAll = onOpenSettings,
+                    )
+                }
+
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun NewPrintActions(onPickPdf: () -> Unit, onPickImage: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "เริ่มงานพิมพ์",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                "เลือกไฟล์ แล้วดูตัวอย่างก่อนสั่งพิมพ์",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stackActions = maxWidth.value / LocalDensity.current.fontScale < 300f
+            val pdfTile: @Composable (Modifier) -> Unit = { modifier ->
+                ActionTile(
+                    title = "พิมพ์ PDF",
+                    subtitle = "เลือกไฟล์เอกสาร",
+                    icon = Icons.Default.PictureAsPdf,
+                    container = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    onClick = onPickPdf,
+                    modifier = modifier,
                 )
             }
-
-            Spacer(Modifier.height(8.dp))
+            val imageTile: @Composable (Modifier) -> Unit = { modifier ->
+                ActionTile(
+                    title = "พิมพ์รูปภาพ",
+                    subtitle = "เลือกจากอัลบั้ม",
+                    icon = Icons.Default.Image,
+                    container = colors.secondaryContainer,
+                    contentColor = colors.onSecondaryContainer,
+                    onClick = onPickImage,
+                    modifier = modifier,
+                )
+            }
+            if (stackActions) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pdfTile(Modifier.fillMaxWidth())
+                    imageTile(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    pdfTile(Modifier.weight(1f).fillMaxHeight())
+                    imageTile(Modifier.weight(1f).fillMaxHeight())
+                }
+            }
         }
     }
 }
@@ -729,7 +763,7 @@ private fun CompactNoPrinterCard(
     onOpenPrinterSelector: () -> Unit,
     onRefreshUsb: () -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -739,15 +773,23 @@ private fun CompactNoPrinterCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                StatusDot(color = PrintMeStatusColors.ErrorRed, sizeDp = 12)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Usb, contentDescription = null, modifier = Modifier.size(22.dp))
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "ยังไม่ได้เชื่อมต่อเครื่องพิมพ์",
+                        "ยังไม่พบเครื่องพิมพ์ USB",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "เสียบสาย USB OTG แล้วเปิดสวิตช์เครื่องพิมพ์",
+                        "เปิดเครื่องพิมพ์ แล้วต่อสายผ่าน USB OTG",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -756,15 +798,14 @@ private fun CompactNoPrinterCard(
                     Icon(Icons.Default.Refresh, contentDescription = "ค้นหาเครื่องพิมพ์")
                 }
             }
-            Button(
+            TextButton(
                 onClick = onOpenPrinterSelector,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Default.Usb, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("เชื่อมต่อเครื่องพิมพ์")
+                Text("ดูวิธีเชื่อมต่อ")
+                Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -827,9 +868,7 @@ private fun CompactActivePrinterCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenPrinterSelector),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -851,7 +890,7 @@ private fun CompactActivePrinterCard(
                     )
                 }
                 TextButton(onClick = onOpenPrinterSelector) {
-                    Text(if (printerCount > 1) "เปลี่ยน ($printerCount)" else "เปลี่ยน")
+                    Text(if (printerCount > 1) "เลือก ($printerCount)" else "ดูเครื่อง")
                 }
             }
 
@@ -934,11 +973,11 @@ private fun CompactActivePrinterCard(
                                 if (isMonoPrinter) "สถานะผงหมึกโทนเนอร์" else "ระดับหมึก",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
                             )
                             IconButton(
                                 onClick = onRefreshPrinterStatus,
                                 enabled = canProbe,
-                                modifier = Modifier.size(28.dp),
                             ) {
                                 if (isProbingStatus) {
                                     CircularProgressIndicator(
@@ -974,6 +1013,7 @@ private fun CompactActivePrinterCard(
                             text = if (isMonoPrinter) "ยังไม่อ่านสถานะเครื่อง / โทนเนอร์" else "ยังไม่อ่านระดับหมึก",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
                         TextButton(
                             onClick = onRefreshPrinterStatus,
@@ -1052,37 +1092,31 @@ private fun ActionTile(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    iconTint: Color,
-    iconContainer: Color,
+    container: Color,
+    contentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ElevatedCard(
+    Card(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.heightIn(min = 124.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = contentColor),
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                color = iconContainer,
-                shape = CircleShape,
-                modifier = Modifier.size(44.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
+                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.height(2.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
@@ -1091,7 +1125,6 @@ private fun ActionTile(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1129,6 +1162,7 @@ private fun CompactPrintHistoryCard(
                         "งานพิมพ์ล่าสุด",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() },
                     )
                 }
                 TextButton(onClick = onViewAll) {
@@ -1145,7 +1179,7 @@ private fun CompactPrintHistoryCard(
                 ) {
                     Icon(
                         imageVector = if (rec.success) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
-                        contentDescription = null,
+                        contentDescription = if (rec.success) "สำเร็จ" else "ไม่สำเร็จ",
                         modifier = Modifier.size(18.dp),
                         tint = if (rec.success) PrintMeStatusColors.ReadyGreen else PrintMeStatusColors.ErrorRed,
                     )

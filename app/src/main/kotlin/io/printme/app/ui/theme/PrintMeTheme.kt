@@ -16,21 +16,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object PrintMeStatusColors {
-    val ReadyGreen = Color(0xFF1B873F)
-    val WarningAmber = Color(0xFFD97706)
-    val ErrorRed = Color(0xFFC62828)
+    val ReadyGreen: Color
+        @Composable get() = if (isSystemInDarkTheme()) Color(0xFF8EDAA3) else Color(0xFF22633D)
+    val WarningAmber: Color
+        @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFC677) else Color(0xFF885013)
+    val ErrorRed: Color
+        @Composable get() = MaterialTheme.colorScheme.error
 }
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0B4F8C),
+    primary = Color(0xFF00665B),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD6E6F8),
-    onPrimaryContainer = Color(0xFF062747),
-    secondary = Color(0xFF0E7A5F),
+    primaryContainer = Color(0xFFCCF2E8),
+    onPrimaryContainer = Color(0xFF003A32),
+    secondary = Color(0xFF4D625D),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD3F3EA),
-    onSecondaryContainer = Color(0xFF043226),
-    tertiary = Color(0xFFB45309),
+    secondaryContainer = Color(0xFFD9EBE5),
+    onSecondaryContainer = Color(0xFF233C35),
+    tertiary = Color(0xFF85501D),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFFF1D6),
     onTertiaryContainer = Color(0xFF451A03),
@@ -38,30 +41,30 @@ private val LightColors = lightColorScheme(
     onError = Color.White,
     errorContainer = Color(0xFFFFE5E5),
     onErrorContainer = Color(0xFF5F0F0F),
-    background = Color(0xFFF5F7FA),
-    onBackground = Color(0xFF111827),
-    surface = Color.White,
-    onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFE9EEF5),
-    onSurfaceVariant = Color(0xFF475569),
+    background = Color(0xFFF5F8F6),
+    onBackground = Color(0xFF172822),
+    surface = Color(0xFFF9FCFA),
+    onSurface = Color(0xFF172822),
+    surfaceVariant = Color(0xFFE2ECE7),
+    onSurfaceVariant = Color(0xFF43584F),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF8FAFC),
-    surfaceContainer = Color(0xFFF1F5F9),
-    surfaceContainerHigh = Color(0xFFE9EEF5),
-    surfaceContainerHighest = Color(0xFFE2E8F0),
-    outline = Color(0xFF94A3B8),
-    outlineVariant = Color(0xFFCBD5E1),
+    surfaceContainerLow = Color(0xFFF0F6F2),
+    surfaceContainer = Color(0xFFEBF2EE),
+    surfaceContainerHigh = Color(0xFFE3EDE7),
+    surfaceContainerHighest = Color(0xFFDCE8E1),
+    outline = Color(0xFF687D72),
+    outlineVariant = Color(0xFFBBCCC2),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF7CB6F2),
-    onPrimary = Color(0xFF042240),
-    primaryContainer = Color(0xFF133A63),
-    onPrimaryContainer = Color(0xFFD6E6F8),
-    secondary = Color(0xFF4FD1A9),
-    onSecondary = Color(0xFF032A1E),
-    secondaryContainer = Color(0xFF0B4A3A),
-    onSecondaryContainer = Color(0xFFD3F3EA),
+    primary = Color(0xFF83D8C6),
+    onPrimary = Color(0xFF00372E),
+    primaryContainer = Color(0xFF005046),
+    onPrimaryContainer = Color(0xFFB5F2E4),
+    secondary = Color(0xFFB4CDC4),
+    onSecondary = Color(0xFF20372F),
+    secondaryContainer = Color(0xFF344D44),
+    onSecondaryContainer = Color(0xFFD2EAE1),
     tertiary = Color(0xFFF5B041),
     onTertiary = Color(0xFF3A1602),
     tertiaryContainer = Color(0xFF5C2E06),
@@ -70,25 +73,25 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF4D0A0A),
     errorContainer = Color(0xFF6E1414),
     onErrorContainer = Color(0xFFFFE5E5),
-    background = Color(0xFF0F141C),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF141B24),
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = Color(0xFF212B38),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    surfaceContainerLowest = Color(0xFF0B1017),
-    surfaceContainerLow = Color(0xFF141B24),
-    surfaceContainer = Color(0xFF19222D),
-    surfaceContainerHigh = Color(0xFF222D3B),
-    surfaceContainerHighest = Color(0xFF2B3849),
-    outline = Color(0xFF64748B),
-    outlineVariant = Color(0xFF334155),
+    background = Color(0xFF101916),
+    onBackground = Color(0xFFE5F0E9),
+    surface = Color(0xFF131E19),
+    onSurface = Color(0xFFE5F0E9),
+    surfaceVariant = Color(0xFF27372F),
+    onSurfaceVariant = Color(0xFFB9CDC2),
+    surfaceContainerLowest = Color(0xFF0C1511),
+    surfaceContainerLow = Color(0xFF17231D),
+    surfaceContainer = Color(0xFF1C2A23),
+    surfaceContainerHigh = Color(0xFF25352C),
+    surfaceContainerHighest = Color(0xFF2E4035),
+    outline = Color(0xFF91A99D),
+    outlineVariant = Color(0xFF425B4D),
 )
 
 private val PrintMeTypography = Typography(
     headlineMedium = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
     headlineSmall = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+    titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
     titleMedium = TextStyle(fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
     titleSmall = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
     bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
@@ -103,7 +106,7 @@ private val PrintMeShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(24.dp),
 )
 

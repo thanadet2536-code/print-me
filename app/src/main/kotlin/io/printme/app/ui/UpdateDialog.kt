@@ -3,29 +3,37 @@ package io.printme.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.printme.app.BuildConfig
 import io.printme.app.UpdateUiState
@@ -45,184 +53,194 @@ fun UpdateDialog(
     onOpenInstallPermission: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var repoText by remember(initialRepo) { mutableStateOf(initialRepo) }
-    val displayState = if (uiState is UpdateUiState.Idle && availableBadge != null) {
-        UpdateUiState.Available(availableBadge)
-    } else {
-        uiState
+    var repoText by rememberSaveable(initialRepo) { mutableStateOf(initialRepo) }
+    var showSourceSettings by rememberSaveable { mutableStateOf(false) }
+    val online = BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported
+    val busy = uiState is UpdateUiState.Checking || uiState is UpdateUiState.Downloading
+    val repoChanged = repoText.trim() != initialRepo.trim()
+    val canCheck = !busy && repoText.isNotBlank()
+    val displayState = when {
+        repoChanged && !busy -> UpdateUiState.Idle
+        uiState is UpdateUiState.Idle && availableBadge != null -> UpdateUiState.Available(availableBadge)
+        else -> uiState
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(if (AppUpdater.isSupported) "อัปเดต PrintMe จาก GitHub" else "วิธีอัปเดตเวอร์ชัน Offline")
-        },
+        icon = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+        title = { Text(if (online) "อัปเดต PrintMe" else "อัปเดต PrintMe รุ่นออฟไลน์") },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "เวอร์ชันที่ติดตั้งอยู่: v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    "ติดตั้งอยู่ v" + BuildConfig.VERSION_NAME,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
-
-                if (!AppUpdater.isSupported) {
-                    Text(
-                        "คุณกำลังใช้ APK รุ่น Offline ซึ่งตัดสิทธิ์อินเทอร์เน็ตออก 100% เพื่อความปลอดภัยสูงสุด\n\n" +
-                            "หากต้องการปุ่มกดอัปเดตในตัวแอป ให้ติดตั้งไฟล์รุ่น `github` (print-me-...-github.apk) " +
-                            "หรือติดตั้งผ่านแอป Obtainium แล้วใส่ลิงก์ GitHub Repo ของคุณเพื่อเช็กอัปเดตได้ทันทีโดยตัวแอปหลักไม่ต้องขอสิทธิ์เน็ต",
-                        style = MaterialTheme.typography.bodySmall,
+                if (online) {
+                    UpdateResult(
+                        state = displayState,
+                        repoChanged = repoChanged,
+                        onInstall = onInstall,
+                        onOpenInstallPermission = onOpenInstallPermission,
                     )
-                } else {
-                    Text(
-                        "กรอก GitHub Repository ของคุณ (รูปแบบ owner/repo) ระบบจะเช็ก GitHub Releases ล่าสุด ตรวจ SHA-256 และกดติดตั้งทับได้เลย",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = repoText,
-                        onValueChange = { repoText = it },
-                        label = { Text("GitHub Repo (owner/repo)") },
-                        placeholder = { Text("เช่น username/print-me") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    TextButton(
+                        onClick = { showSourceSettings = !showSourceSettings },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp),
-                        ) {
-                            Text("เช็กอัปเดตอัตโนมัติทุก 12 ชม.", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "ตรวจแจ้งเตือนเวอร์ชันใหม่เมื่อเปิดแอป",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
+                        Text(if (showSourceSettings) "ซ่อนการตั้งค่าแหล่งอัปเดต" else "ตั้งค่าแหล่งอัปเดต")
+                    }
+                    if (showSourceSettings) {
+                        OutlinedTextField(
+                            value = repoText,
+                            onValueChange = { repoText = it },
+                            enabled = !busy,
+                            label = { Text("แหล่งอัปเดตบน GitHub") },
+                            supportingText = { Text("ใช้ชื่อ owner/repo หรือลิงก์ GitHub") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { if (canCheck) onCheck(repoText) }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SettingsToggleRow(
+                            title = "ตรวจสอบอัปเดตอัตโนมัติ",
+                            description = "เมื่อเปิดแอป โดยเว้นอย่างน้อย 12 ชั่วโมงระหว่างการตรวจแต่ละครั้ง",
                             checked = autoCheckUpdates,
                             onCheckedChange = onToggleAutoCheck,
                         )
                     }
-
-                    HorizontalDivider()
-
-                    when (displayState) {
-                        UpdateUiState.Idle -> Unit
-                        UpdateUiState.Checking -> {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("กำลังเช็กเวอร์ชันล่าสุดบน GitHub...", style = MaterialTheme.typography.bodySmall)
-                        }
-                        is UpdateUiState.UpToDate -> {
-                            Text(
-                                "ใช้งานเวอร์ชันล่าสุดแล้ว (${displayState.latestTag})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        is UpdateUiState.Available -> {
-                            val release = displayState.release
-                            val sizeLabel = formatApkSize(release.apkSizeBytes)
-                            val dateLabel = release.publishedAt.take(10).takeIf { it.isNotBlank() }
-                            val metaParts = listOfNotNull(
-                                sizeLabel.takeIf { it.isNotBlank() }?.let { "ขนาด $it" },
-                                dateLabel?.let { "เผยแพร่ $it" },
-                            )
-                            Text(
-                                "พบเวอร์ชันใหม่: ${release.tagName} (${release.apkName})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            if (metaParts.isNotEmpty()) {
-                                Text(
-                                    metaParts.joinToString(" • "),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                if (release.sha256Url != null) {
-                                    "ความปลอดภัย: มีไฟล์ตรวจสอบ SHA-256 บน GitHub Release ระบบจะตรวจ hash ก่อนติดตั้ง"
-                                } else {
-                                    "หมายเหตุ: Release นี้ไม่พบไฟล์ .sha256 / SHA256SUMS.txt แนบมาด้วย"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (release.sha256Url != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(release.notes, style = MaterialTheme.typography.bodySmall)
-                            Button(
-                                onClick = { onInstall(release) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("ดาวน์โหลดและติดตั้ง ${release.tagName}")
-                            }
-                        }
-                        is UpdateUiState.Downloading -> {
-                            Text(
-                                "กำลังดาวน์โหลด ${displayState.release.apkName} (${displayState.progress}%)",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            LinearProgressIndicator(
-                                progress = { displayState.progress / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        is UpdateUiState.NeedsPermission -> {
-                            Text(
-                                "Android ต้องการสิทธิ์ 'ติดตั้งแอปจากแหล่งที่ไม่รู้จัก' สำหรับ PrintMe ก่อนติดตั้งอัปเดต",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            OutlinedButton(
-                                onClick = onOpenInstallPermission,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("เปิดหน้าตั้งค่าอนุญาตการติดตั้ง")
-                            }
-                            Button(
-                                onClick = { onInstall(displayState.release) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("อนุญาตแล้ว — ลองติดตั้งอีกครั้ง")
-                            }
-                        }
-                        is UpdateUiState.Message -> {
-                            Text(
-                                displayState.text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (displayState.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                    }
+                } else {
+                    Text(
+                        "ดาวน์โหลดไฟล์รุ่นใหม่ที่ลงท้ายด้วย -offline.apk จากหน้า GitHub Releases แล้วเปิดไฟล์เพื่อติดตั้งทับแอปเดิม",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "หากต้องการให้แอปอื่นช่วยแจ้งเตือนเมื่อมีรุ่นใหม่ ให้เพิ่มลิงก์ GitHub ของ PrintMe ใน Obtainium",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         },
         confirmButton = {
-            if (AppUpdater.isSupported) {
-                TextButton(
-                    onClick = { onCheck(repoText) },
-                    enabled = displayState !is UpdateUiState.Checking && displayState !is UpdateUiState.Downloading,
-                ) {
-                    Text("เช็กอัปเดต")
+            if (online) {
+                TextButton(onClick = { onCheck(repoText) }, enabled = canCheck) {
+                    Text("ตรวจสอบอัปเดต")
                 }
+            } else {
+                TextButton(onClick = onDismiss) { Text("ปิด") }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("ปิด")
-            }
+        dismissButton = if (online) {
+            { TextButton(onClick = onDismiss) { Text("ปิด") } }
+        } else {
+            null
         },
     )
+}
+
+@Composable
+private fun UpdateResult(
+    state: UpdateUiState,
+    repoChanged: Boolean,
+    onInstall: (ReleaseInfo) -> Unit,
+    onOpenInstallPermission: () -> Unit,
+) {
+    val stateText = when (state) {
+        UpdateUiState.Idle -> if (repoChanged) {
+            "ตรวจสอบอัปเดตเพื่อใช้แหล่งที่เพิ่งแก้ไข"
+        } else {
+            "ตรวจสอบเวอร์ชันล่าสุดจาก GitHub"
+        }
+        UpdateUiState.Checking -> "กำลังตรวจสอบเวอร์ชันล่าสุด"
+        is UpdateUiState.UpToDate -> "ใช้เวอร์ชันล่าสุดแล้ว (" + state.latestTag + ")"
+        is UpdateUiState.Available -> "มีอัปเดต " + state.release.tagName
+        is UpdateUiState.Downloading -> "กำลังดาวน์โหลด " + state.release.tagName + " (" + state.progress + "%)"
+        is UpdateUiState.NeedsPermission -> "อนุญาตให้ PrintMe ติดตั้งอัปเดต"
+        is UpdateUiState.Message -> if (state.isError) "อัปเดตไม่สำเร็จ" else state.text
+    }
+    val showError = state is UpdateUiState.Message && state.isError
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (showError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (showError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stateText,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics {
+                    heading()
+                    if (state !is UpdateUiState.Downloading) liveRegion = LiveRegionMode.Polite
+                },
+            )
+            when (state) {
+                UpdateUiState.Checking -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                is UpdateUiState.Available -> ReleaseUpdateDetails(state.release, onInstall)
+                is UpdateUiState.Downloading -> LinearProgressIndicator(
+                    progress = { (state.progress / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                is UpdateUiState.NeedsPermission -> {
+                    Text(
+                        "เปิดสิทธิ์ติดตั้งแอปจากแหล่งที่ไม่รู้จักให้ PrintMe จากนั้นกลับมาลองติดตั้งอีกครั้ง",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = onOpenInstallPermission,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("เปิดการตั้งค่า")
+                    }
+                    OutlinedButton(
+                        onClick = { onInstall(state.release) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("ลองติดตั้งอีกครั้ง")
+                    }
+                }
+                is UpdateUiState.Message -> if (showError) {
+                    Text(state.text, style = MaterialTheme.typography.bodySmall)
+                }
+                UpdateUiState.Idle, is UpdateUiState.UpToDate -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseUpdateDetails(release: ReleaseInfo, onInstall: (ReleaseInfo) -> Unit) {
+    var showNotes by rememberSaveable(release.tagName) { mutableStateOf(false) }
+    val size = formatApkSize(release.apkSizeBytes).takeIf(String::isNotBlank)
+    val date = release.publishedAt.take(10).takeIf(String::isNotBlank)
+    val details = listOfNotNull(size, date?.let { "เผยแพร่ " + it }).joinToString(" · ")
+    if (details.isNotEmpty()) {
+        Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Text(
+        if (release.sha256Url != null) "ตรวจ SHA-256 ของไฟล์ก่อนติดตั้ง" else "รุ่นนี้ไม่มีไฟล์ตรวจสอบ SHA-256",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Button(
+        onClick = { onInstall(release) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text("ดาวน์โหลดและติดตั้ง")
+    }
+    TextButton(onClick = { showNotes = !showNotes }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (showNotes) "ซ่อนรายละเอียดเวอร์ชัน" else "ดูรายละเอียดเวอร์ชัน")
+    }
+    if (showNotes) {
+        Text(release.apkName, style = MaterialTheme.typography.labelMedium)
+        Text(release.notes, style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 private fun formatApkSize(bytes: Long): String {

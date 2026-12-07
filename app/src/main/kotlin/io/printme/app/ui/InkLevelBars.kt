@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,8 +42,8 @@ import io.printme.canonbjl.InkVisualLevel
 @Composable
 fun StatusDot(
     color: Color,
-    sizeDp: Int = 10,
     modifier: Modifier = Modifier,
+    sizeDp: Int = 10,
 ) {
     Box(
         modifier = modifier
@@ -53,46 +56,33 @@ fun StatusDot(
 @Composable
 fun InkLevelBars(
     inkStatuses: Map<String, String>,
-    compact: Boolean = false,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val bars = InkTelemetryFormatter.toBars(inkStatuses)
     if (bars.isEmpty()) return
 
-    if (compact) {
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            bars.chunked(2).forEach { rowBars ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    rowBars.forEach { bar ->
-                        InkChannelBarItem(
-                            bar = bar,
-                            compact = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (rowBars.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val useColumns = compact && maxWidth.value / LocalDensity.current.fontScale >= 260f
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (useColumns) {
+                bars.chunked(2).forEach { rowBars ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        rowBars.forEach { bar ->
+                            InkChannelBarItem(bar = bar, compact = true, modifier = Modifier.weight(1f))
+                        }
+                        if (rowBars.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
-            }
-        }
-    } else {
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            bars.forEach { bar ->
-                InkChannelBarItem(
-                    bar = bar,
-                    compact = false,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            } else {
+                bars.forEach { bar ->
+                    InkChannelBarItem(bar = bar, compact = false, modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }
@@ -137,7 +127,7 @@ private fun InkChannelBarItem(
             bar.fillFraction <= 0.05f
 
     Column(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
     ) {
         Row(
@@ -160,8 +150,8 @@ private fun InkChannelBarItem(
                     text = bar.labelThai,
                     style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = if (compact) 1 else Int.MAX_VALUE,
+                    overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip,
                 )
             }
 

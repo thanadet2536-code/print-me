@@ -25,12 +25,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,7 +62,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,8 +96,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.printme.app.render.PrintSource
@@ -146,8 +151,11 @@ fun PreviewScreen(
     val isSmartInstall = activePrinter?.isSmartInstallMode == true
     val pageSummary = PrintJobCalculator.evaluate(rawPageCount, isPdf, options)
     val paperRatio = (options.paperSize.widthPt.toFloat() / options.paperSize.heightPt.toFloat()).coerceAtLeast(0.1f)
+    val configuration = LocalConfiguration.current
+    val compactHeight = configuration.screenHeightDp < 540
+    val showQuickControls = !compactHeight && configuration.screenWidthDp / configuration.fontScale >= 330
 
-    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable(source) { mutableStateOf(false) }
 
     val grayscaleFilter = remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
@@ -160,10 +168,11 @@ fun PreviewScreen(
         else -> PrintMeStatusColors.ReadyGreen
     }
     val printerStatusText = when {
-        activePrinter == null -> "ไม่ได้เชื่อมต่อเครื่องพิมพ์ • แตะเพื่อเชื่อมต่อ"
+        activePrinter == null -> "ยังไม่ได้เชื่อมต่อ"
         isNcceUnsupported -> "${activePrinter.detected.modelName} • รุ่นนี้ยังไม่รองรับ"
-        !activePrinter.hasPermission -> "${activePrinter.detected.modelName} • แตะเพื่ออนุญาต USB"
+        !activePrinter.hasPermission -> "${activePrinter.detected.modelName} • ต้องอนุญาต USB"
         isSmartInstall -> "${activePrinter.detected.modelName} • อยู่ในโหมด HP Smart Install"
+        jobState.latestStatus?.isError == true -> "${activePrinter.detected.modelName} • ตรวจสอบสถานะเครื่อง"
         else -> activePrinter.detected.modelName
     }
 
@@ -186,6 +195,7 @@ fun PreviewScreen(
                 supportsColor = supportsColor,
                 supportsQuietMode = supportsQuietMode,
                 isEnqueueing = isEnqueueing,
+                isWaitingForPreview = previewLoading && previewBitmap == null,
                 isRunningOtherJob = jobState.isRunning,
                 onSelectCurrentPageOnly = onSelectCurrentPageOnly,
                 onUpdateOptions = onUpdateOptions,
@@ -217,214 +227,171 @@ fun PreviewScreen(
                 title = {
                     Column {
                         Text(
-                            text = source.displayName,
+                            text = "ตัวอย่างก่อนพิมพ์",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { heading() },
                         )
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenPrinterSelector)
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            StatusDot(color = statusDotColor, sizeDp = 8)
-                            Text(
-                                text = printerStatusText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (activePrinter != null &&
-                                    !isNcceUnsupported &&
-                                    !isSmartInstall &&
-                                    activePrinter.hasPermission
-                                ) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    statusDotColor
-                                },
-                            )
+                        Text(
+                            text = source.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    if (compactHeight) {
+                        IconButton(onClick = onOpenPrinterSelector) {
+                            Icon(Icons.Default.Print, contentDescription = "เลือกเครื่องพิมพ์ • $printerStatusText")
                         }
                     }
                 },
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 4.dp) {
-                Column(
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    // Quick-Toggle Strip: 1-tap Color/Mono + Copies Stepper + All Settings
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        FilterChip(
-                            selected = options.printMode.isColor && supportsColor,
-                            enabled = supportsColor,
-                            onClick = {
-                                onUpdateOptions {
-                                    it.copy(
-                                        printMode = PrintJobCalculator.resolvePrintMode(
-                                            isColor = true,
-                                            dpi = it.printMode.dpi,
-                                        ),
+                        if (showQuickControls) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterChip(
+                                        selected = options.printMode.isColor && supportsColor,
+                                        enabled = supportsColor,
+                                        onClick = {
+                                            onUpdateOptions {
+                                                it.copy(
+                                                    printMode = PrintJobCalculator.resolvePrintMode(
+                                                        isColor = true,
+                                                        dpi = it.printMode.dpi,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        label = { Text("สี") },
+                                    )
+                                    FilterChip(
+                                        selected = !options.printMode.isColor || !supportsColor,
+                                        onClick = {
+                                            onUpdateOptions {
+                                                it.copy(
+                                                    printMode = PrintJobCalculator.resolvePrintMode(
+                                                        isColor = false,
+                                                        dpi = it.printMode.dpi,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        label = { Text("ขาวดำ") },
                                     )
                                 }
-                            },
-                            label = { Text("สี") },
-                        )
-                        FilterChip(
-                            selected = !options.printMode.isColor || !supportsColor,
-                            onClick = {
-                                onUpdateOptions {
-                                    it.copy(
-                                        printMode = PrintJobCalculator.resolvePrintMode(
-                                            isColor = false,
-                                            dpi = it.printMode.dpi,
-                                        ),
-                                    )
-                                }
-                            },
-                            label = { Text(if (supportsColor) "ขาวดำ" else "ขาวดำ (เลเซอร์)") },
-                        )
-
-                        Spacer(Modifier.weight(1f))
+                                CopyStepper(
+                                    options.copies,
+                                    onUpdateOptions,
+                                    modifier = Modifier.align(Alignment.CenterVertically),
+                                )
+                            }
+                        }
 
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) }
-                                    },
-                                    enabled = options.copies > 1,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Default.Remove,
-                                        contentDescription = "ลดจำนวนชุด",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                                Text(
-                                    text = "${options.copies} ชุด",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                )
-                                IconButton(
-                                    onClick = {
-                                        onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) }
-                                    },
-                                    enabled = options.copies < 99,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "เพิ่มจำนวนชุด",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 1-Line Settings Summary Bar -> Opens full single Bottom Sheet
-                    Surface(
-                        onClick = { showSettingsSheet = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (pageSummary is PageSelectionSummary.Invalid) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
+                            onClick = { showSettingsSheet = true },
+                            shape = MaterialTheme.shapes.small,
                             color = if (pageSummary is PageSelectionSummary.Invalid) {
-                                MaterialTheme.colorScheme.error
+                                MaterialTheme.colorScheme.errorContainer
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant
+                                MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.Tune,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = if (pageSummary is PageSelectionSummary.Invalid) {
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (pageSummary is PageSelectionSummary.Invalid) {
                                     MaterialTheme.colorScheme.error
                                 } else {
-                                    MaterialTheme.colorScheme.primary
+                                    MaterialTheme.colorScheme.outlineVariant
                                 },
-                            )
-                            Text(
-                                text = PrintJobCalculator.oneLineSummary(options, isPdf),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = if (pageSummary is PageSelectionSummary.Invalid) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = "ตั้งค่าเพิ่ม",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                Icon(
+                                    Icons.Default.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (pageSummary is PageSelectionSummary.Invalid) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                 )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        "ตั้งค่าการพิมพ์",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (pageSummary is PageSelectionSummary.Invalid) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                    Text(
+                                        text = (pageSummary as? PageSelectionSummary.Invalid)?.errorMessage
+                                            ?: PrintJobCalculator.oneLineSummary(options, isPdf),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (pageSummary is PageSelectionSummary.Invalid) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = null)
                             }
                         }
-                    }
 
-                    // Primary CTA Bar
-                    PreviewPrimaryCtaBar(
-                        activePrinter = activePrinter,
-                        isNcceUnsupported = isNcceUnsupported,
-                        isSmartInstall = isSmartInstall,
-                        isEnqueueing = isEnqueueing,
-                        previewLoading = previewLoading,
-                        previewBitmap = previewBitmap,
-                        pageSummary = pageSummary,
-                        isPdf = isPdf,
-                        jobState = jobState,
-                        onOpenPrinterSelector = onOpenPrinterSelector,
-                        onSwitchSmartInstall = { activePrinter?.let(onSwitchSmartInstall) },
-                        onOpenSettings = { showSettingsSheet = true },
-                        onPrint = onPrint,
-                        onCancelPrint = onCancelPrint,
-                    )
+                        PreviewPrimaryCtaBar(
+                            activePrinter = activePrinter,
+                            isNcceUnsupported = isNcceUnsupported,
+                            isSmartInstall = isSmartInstall,
+                            isEnqueueing = isEnqueueing,
+                            previewLoading = previewLoading,
+                            previewBitmap = previewBitmap,
+                            pageSummary = pageSummary,
+                            isPdf = isPdf,
+                            jobState = jobState,
+                            onOpenPrinterSelector = onOpenPrinterSelector,
+                            onSwitchSmartInstall = { activePrinter?.let(onSwitchSmartInstall) },
+                            onOpenSettings = { showSettingsSheet = true },
+                            onPrint = onPrint,
+                        )
+                    }
                 }
             }
         },
@@ -441,7 +408,36 @@ fun PreviewScreen(
                 onGoHome = onGoHome,
             )
 
-            if (isNcceUnsupported && activePrinter != null) {
+            if (!compactHeight) {
+                Surface(
+                    onClick = onOpenPrinterSelector,
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusDot(color = statusDotColor)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("เครื่องพิมพ์", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                printerStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(if (activePrinter == null) "เลือก" else "เปลี่ยน", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            if (isNcceUnsupported) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier
@@ -466,7 +462,7 @@ fun PreviewScreen(
                         )
                     }
                 }
-            } else if (isSmartInstall && activePrinter != null) {
+            } else if (isSmartInstall) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                     modifier = Modifier
@@ -507,6 +503,8 @@ fun PreviewScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .padding(horizontal = if (compactHeight) 8.dp else 16.dp, vertical = 4.dp)
+                    .clip(MaterialTheme.shapes.large)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .clipToBounds()
                     .pointerInput(source, pageIndex) {
@@ -634,97 +632,122 @@ fun PreviewScreen(
                                 }
                             }
                             if (previewLoading) {
-                                CircularProgressIndicator()
+                                Surface(shape = MaterialTheme.shapes.medium) {
+                                    CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(28.dp))
+                                }
+                            } else if (previewBitmap == null) {
+                                Surface(shape = MaterialTheme.shapes.small) {
+                                    Text(
+                                        "แสดงตัวอย่างไม่ได้",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(8.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
+                    if (!compactHeight && options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
                         Text(
                             text = "เส้นประ = แนวขอบปลอดภัย (ไม่พิมพ์ลงกระดาษ)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = if (totalPages > 1) 4.dp else 10.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            textAlign = TextAlign.Center,
                         )
                     }
 
-                    if (totalPages > 1) {
+                    if (totalPages > 1 || previewBitmap != null) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
                             shadowElevation = 2.dp,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.padding(bottom = 10.dp),
+                            modifier = Modifier.padding(bottom = 6.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
                             ) {
-                                IconButton(
-                                    onClick = { onPageChange(pageIndex - 1) },
-                                    enabled = pageIndex > 0,
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.NavigateBefore,
-                                        contentDescription = "หน้าก่อนหน้า",
+                                if (totalPages > 1) {
+                                    IconButton(
+                                        onClick = { onPageChange(pageIndex - 1) },
+                                        enabled = pageIndex > 0,
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.NavigateBefore,
+                                            contentDescription = "หน้าก่อนหน้า",
+                                        )
+                                    }
+                                    Text(
+                                        text = "หน้า ${pageIndex + 1} / $totalPages",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
+                                    IconButton(
+                                        onClick = { onPageChange(pageIndex + 1) },
+                                        enabled = pageIndex + 1 < totalPages,
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.NavigateNext,
+                                            contentDescription = "หน้าถัดไป",
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = "หน้า ${pageIndex + 1} / $totalPages",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                )
-                                IconButton(
-                                    onClick = { onPageChange(pageIndex + 1) },
-                                    enabled = pageIndex + 1 < totalPages,
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.NavigateNext,
-                                        contentDescription = "หน้าถัดไป",
-                                    )
+                                if (previewBitmap != null) {
+                                    val isZoomed = zoomScale > 1.05f
+                                    IconButton(
+                                        onClick = {
+                                            zoomScale = if (isZoomed) 1f else 2f
+                                            panOffset = Offset.Zero
+                                        },
+                                    ) {
+                                        Icon(
+                                            if (isZoomed) Icons.Default.Refresh else Icons.Default.ZoomIn,
+                                            contentDescription = if (isZoomed) "คืนขนาดเดิม" else "ขยายตัวอย่าง",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                if (zoomScale > 1.05f) {
-                    Surface(
-                        onClick = {
-                            zoomScale = 1f
-                            panOffset = Offset.Zero
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        shadowElevation = 3.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "รีเซ็ตซูม (${(zoomScale * 100).toInt()}%)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
+@Composable
+private fun CopyStepper(
+    copies: Int,
+    onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) } },
+                enabled = copies > 1,
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "ลดจำนวนชุด")
+            }
+            Text(
+                text = "$copies ชุด",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+            IconButton(
+                onClick = { onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) } },
+                enabled = copies < 99,
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "เพิ่มจำนวนชุด")
             }
         }
     }
@@ -745,151 +768,127 @@ private fun PreviewPrimaryCtaBar(
     onSwitchSmartInstall: () -> Unit,
     onOpenSettings: () -> Unit,
     onPrint: () -> Unit,
-    onCancelPrint: (String?) -> Unit,
 ) {
-    val ctaContent: @Composable (Modifier) -> Unit = { ctaModifier ->
-        when {
-            activePrinter == null -> {
-                Button(
-                    onClick = onOpenPrinterSelector,
-                    enabled = true,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("เชื่อมต่อเครื่องพิมพ์", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            isNcceUnsupported -> {
-                Button(
-                    onClick = {},
-                    enabled = false,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Text(
-                        "รุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            isSmartInstall -> {
-                Button(
-                    onClick = onSwitchSmartInstall,
-                    enabled = true,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("สลับเป็นโหมดเครื่องพิมพ์", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            isEnqueueing -> {
-                Button(
-                    onClick = {},
-                    enabled = false,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = LocalContentColor.current,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("กำลังเตรียมไฟล์เข้าคิว...", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            previewLoading && previewBitmap == null -> {
-                Button(
-                    onClick = {},
-                    enabled = false,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = LocalContentColor.current,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("กำลังโหลดตัวอย่าง...", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            pageSummary is PageSelectionSummary.Invalid -> {
-                Button(
-                    onClick = onOpenSettings,
-                    enabled = true,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "ช่วงหน้าไม่ถูกต้อง — แตะแก้ไข",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            !activePrinter.hasPermission -> {
-                val countSuffix = PrintJobCalculator.printButtonLabel(pageSummary, isPdf).removePrefix("พิมพ์เลย • ")
-                Button(
-                    onClick = onPrint,
-                    enabled = true,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "อนุญาต USB • $countSuffix",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            else -> {
-                Button(
-                    onClick = onPrint,
-                    enabled = true,
-                    modifier = ctaModifier.heightIn(min = 56.dp),
-                ) {
-                    Icon(
-                        imageVector = if (jobState.isRunning) {
-                            Icons.AutoMirrored.Filled.PlaylistAdd
-                        } else {
-                            Icons.Default.Print
-                        },
-                        contentDescription = null,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        PrintJobCalculator.printButtonLabel(
-                            summary = pageSummary,
-                            isPdf = isPdf,
-                            isRunningOtherJob = jobState.isRunning,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-
-    if (jobState.isRunning) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ctaContent(Modifier.weight(1f))
-            OutlinedButton(
-                onClick = { onCancelPrint(jobState.activeJobId) },
-                modifier = Modifier.heightIn(min = 56.dp),
+    val ctaModifier = Modifier.fillMaxWidth()
+    when {
+        activePrinter == null -> {
+            Button(
+                onClick = onOpenPrinterSelector,
+                enabled = true,
+                modifier = ctaModifier.heightIn(min = 56.dp),
             ) {
-                Text("ยกเลิกงาน", maxLines = 1)
+                Icon(Icons.Default.Usb, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("เชื่อมต่อเครื่องพิมพ์", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-    } else {
-        ctaContent(Modifier.fillMaxWidth())
+        isNcceUnsupported -> {
+            Button(
+                onClick = {},
+                enabled = false,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                Text(
+                    "รุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        isSmartInstall -> {
+            Button(
+                onClick = onSwitchSmartInstall,
+                enabled = true,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                Icon(Icons.Default.Usb, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                    Text("สลับเป็นโหมดเครื่องพิมพ์", textAlign = TextAlign.Center)
+            }
+        }
+        isEnqueueing -> {
+            Button(
+                onClick = {},
+                enabled = false,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current,
+                )
+                Spacer(Modifier.width(8.dp))
+                    Text("กำลังเตรียมไฟล์เข้าคิว…", textAlign = TextAlign.Center)
+            }
+        }
+        previewLoading && previewBitmap == null -> {
+            Button(
+                onClick = {},
+                enabled = false,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current,
+                )
+                Spacer(Modifier.width(8.dp))
+                    Text("กำลังโหลดตัวอย่าง…", textAlign = TextAlign.Center)
+            }
+        }
+        pageSummary is PageSelectionSummary.Invalid -> {
+            Button(
+                onClick = onOpenSettings,
+                enabled = true,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                    Text("แก้ไขช่วงหน้า", textAlign = TextAlign.Center)
+            }
+        }
+        !activePrinter.hasPermission -> {
+            val countSuffix = PrintJobCalculator.printButtonLabel(pageSummary, isPdf).removePrefix("พิมพ์เลย • ")
+            Button(
+                onClick = onPrint,
+                enabled = true,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                Icon(Icons.Default.Usb, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "อนุญาต USB • $countSuffix",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        else -> {
+            Button(
+                onClick = onPrint,
+                enabled = true,
+                modifier = ctaModifier.heightIn(min = 56.dp),
+            ) {
+                Icon(
+                    imageVector = if (jobState.isRunning) {
+                        Icons.AutoMirrored.Filled.PlaylistAdd
+                    } else {
+                        Icons.Default.Print
+                    },
+                    contentDescription = null,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    PrintJobCalculator.printButtonLabel(
+                        summary = pageSummary,
+                        isPdf = isPdf,
+                        isRunningOtherJob = jobState.isRunning,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -908,6 +907,7 @@ private fun PrintSettingsSheetContent(
     supportsColor: Boolean,
     supportsQuietMode: Boolean,
     isEnqueueing: Boolean,
+    isWaitingForPreview: Boolean,
     isRunningOtherJob: Boolean,
     onSelectCurrentPageOnly: () -> Unit,
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
@@ -916,8 +916,8 @@ private fun PrintSettingsSheetContent(
     onOpenPrinterSelectorFromSheet: () -> Unit,
     onDone: () -> Unit,
 ) {
-    var customPageRangeMode by remember(source) { mutableStateOf(options.pageRange.isNotBlank()) }
-    var advancedExpanded by remember { mutableStateOf(false) }
+    var customPageRangeMode by rememberSaveable(source) { mutableStateOf(options.pageRange.isNotBlank()) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(options.pageRange) {
         if (options.pageRange.isNotBlank()) {
@@ -938,11 +938,20 @@ private fun PrintSettingsSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "ตั้งค่าการพิมพ์",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "ตั้งค่าการพิมพ์",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = source.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             TextButton(onClick = onDone) {
                 Text("ปิด")
             }
@@ -1053,25 +1062,7 @@ private fun PrintSettingsSheetContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("จำนวนชุด", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = { onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) } },
-                        enabled = options.copies > 1,
-                    ) {
-                        Text("-")
-                    }
-                    Text(
-                        text = "${options.copies}",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    OutlinedButton(
-                        onClick = { onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) } },
-                        enabled = options.copies < 99,
-                    ) {
-                        Text("+")
-                    }
-                }
+                CopyStepper(options.copies, onUpdateOptions)
             }
 
             // 5. Pages to Print (PDF)
@@ -1196,9 +1187,10 @@ private fun PrintSettingsSheetContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { advancedExpanded = !advancedExpanded }
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -1302,16 +1294,22 @@ private fun PrintSettingsSheetContent(
                         Text("สลับเป็นโหมดเครื่องพิมพ์")
                     }
                 }
-                !isNcceUnsupported && !isEnqueueing && pageSummary is PageSelectionSummary.Valid && activePrinter.hasPermission -> {
+                !isNcceUnsupported && !isEnqueueing && !isWaitingForPreview && pageSummary is PageSelectionSummary.Valid -> {
                     Button(
                         onClick = onPrintFromSheet,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp),
                     ) {
-                        Icon(Icons.Default.Print, contentDescription = null)
+                        Icon(if (activePrinter.hasPermission) Icons.Default.Print else Icons.Default.Usb, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(PrintJobCalculator.printButtonLabel(pageSummary, isPdf, isRunningOtherJob))
+                        Text(
+                            if (activePrinter.hasPermission) {
+                                PrintJobCalculator.printButtonLabel(pageSummary, isPdf, isRunningOtherJob)
+                            } else {
+                                "อนุญาต USB เพื่อพิมพ์"
+                            },
+                        )
                     }
                 }
                 else -> {
