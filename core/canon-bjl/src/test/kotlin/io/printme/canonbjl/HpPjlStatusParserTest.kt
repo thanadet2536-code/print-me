@@ -106,4 +106,59 @@ class HpPjlStatusParserTest {
         assertEquals(1, jobEnd.size)
         assertFalse(jobEnd[0].isBusy)
     }
+
+    @Test
+    fun parsesSleepAndPowerSaveStatesAsReadyNotError() {
+        val p115bSleep = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40000\r\nDISPLAY=\"SLEEP           \"\r\nONLINE=TRUE\r\n",
+        )!!
+        assertFalse(p115bSleep.isError)
+        assertFalse(p115bSleep.isBusy)
+        assertEquals("Ready", p115bSleep.state)
+        assertEquals("OK", p115bSleep.response)
+        assertEquals("40000", p115bSleep.supportCode)
+        assertEquals("SLEEP", p115bSleep.detail)
+        assertNull(p115bSleep.recoveryHint)
+        assertTrue(p115bSleep.humanMessage.contains("พร้อมพิมพ์"))
+
+        val deepSleep = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40000\r\nDISPLAY=\"Deep Sleep\"\r\nONLINE=FALSE\r\n",
+        )!!
+        assertFalse(deepSleep.isError)
+        assertEquals("Ready", deepSleep.state)
+
+        val powerSave = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=10001\r\nDISPLAY=\"PowerSave On\"\r\nONLINE=TRUE\r\n",
+        )!!
+        assertFalse(powerSave.isError)
+        assertEquals("Ready", powerSave.state)
+        assertTrue(powerSave.humanMessage.contains("พักเครื่อง"))
+
+        val sleepCodeOnline = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40000\r\nONLINE=TRUE\r\n",
+        )!!
+        assertFalse(sleepCodeOnline.isError)
+        assertEquals("Ready", sleepCodeOnline.state)
+
+        val fuser40000 = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40000\r\nDISPLAY=\"Fuser Error\"\r\nONLINE=FALSE\r\n",
+        )!!
+        assertTrue(fuser40000.isError)
+        assertEquals("AttentionRequired", fuser40000.state)
+
+        val offline40000NoDisplay = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40000\r\nONLINE=FALSE\r\n",
+        )!!
+        assertTrue(offline40000NoDisplay.isError)
+
+        val serviceError40099 = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=40099\r\nDISPLAY=\"Service Error\"\r\nONLINE=FALSE\r\n",
+        )!!
+        assertTrue(serviceError40099.isError)
+
+        val fatal50002 = HpPjlStatusParser.parse(
+            "@PJL INFO STATUS\r\nCODE=50002\r\nDISPLAY=\"SLEEP\"\r\nONLINE=FALSE\r\n",
+        )!!
+        assertTrue(fatal50002.isError)
+    }
 }
