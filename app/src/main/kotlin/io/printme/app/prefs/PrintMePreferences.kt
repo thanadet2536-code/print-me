@@ -301,6 +301,12 @@ class PrintMePreferences(context: Context) {
         }
     }
 
+    fun clearPrintHistory() {
+        synchronized(historyLock) {
+            prefs.edit().remove(KEY_PRINT_HISTORY).apply()
+        }
+    }
+
     private fun readLongList(key: String): List<Long> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return try {

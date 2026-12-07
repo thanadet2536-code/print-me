@@ -8,7 +8,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,15 +33,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
@@ -65,6 +73,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -72,16 +81,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.printme.app.render.PrintSource
@@ -95,6 +110,7 @@ import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintOptions
 import io.printme.canonbjl.ScaleMode
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -111,7 +127,9 @@ fun PreviewScreen(
     jobState: ActivePrintJobState,
     isEnqueueing: Boolean = false,
     onBack: () -> Unit,
+    onGoHome: () -> Unit = onBack,
     onPageChange: (Int) -> Unit,
+    onSelectCurrentPageOnly: () -> Unit = {},
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
     onOpenPrinterSelector: () -> Unit = {},
     onPrint: () -> Unit,
@@ -126,6 +144,10 @@ fun PreviewScreen(
 
     var showSettingsSheet by remember { mutableStateOf(false) }
 
+    val grayscaleFilter = remember {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    }
+
     val statusDotColor = when {
         activePrinter == null -> PrintMeStatusColors.ErrorRed
         isNcceUnsupported || jobState.latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
@@ -134,9 +156,9 @@ fun PreviewScreen(
     }
     val printerStatusText = when {
         activePrinter == null -> "ไม่ได้เชื่อมต่อเครื่องพิมพ์ • แตะเพื่อเชื่อมต่อ"
-        isNcceUnsupported -> "${activePrinter.detected.modelName} • NCCe ยังไม่รองรับ"
-        !activePrinter.hasPermission -> "${activePrinter.detected.modelName} • รอสิทธิ์ USB"
-        else -> "${activePrinter.detected.modelName} (${activePrinter.effectiveProfile.displayName})"
+        isNcceUnsupported -> "${activePrinter.detected.modelName} • รุ่นนี้ยังไม่รองรับ"
+        !activePrinter.hasPermission -> "${activePrinter.detected.modelName} • แตะเพื่ออนุญาต USB"
+        else -> activePrinter.detected.modelName
     }
 
     if (showSettingsSheet) {
@@ -148,10 +170,24 @@ fun PreviewScreen(
             PrintSettingsSheetContent(
                 source = source,
                 isPdf = isPdf,
+                pageIndex = pageIndex,
                 rawPageCount = rawPageCount,
                 options = options,
                 pageSummary = pageSummary,
+                activePrinter = activePrinter,
+                isNcceUnsupported = isNcceUnsupported,
+                isEnqueueing = isEnqueueing,
+                isRunningOtherJob = jobState.isRunning,
+                onSelectCurrentPageOnly = onSelectCurrentPageOnly,
                 onUpdateOptions = onUpdateOptions,
+                onPrintFromSheet = {
+                    showSettingsSheet = false
+                    onPrint()
+                },
+                onOpenPrinterSelectorFromSheet = {
+                    showSettingsSheet = false
+                    onOpenPrinterSelector()
+                },
                 onDone = { showSettingsSheet = false },
             )
         }
@@ -204,10 +240,93 @@ fun PreviewScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // 1-Line Settings Summary Bar
+                    // Quick-Toggle Strip: 1-tap Color/Mono + Copies Stepper + All Settings
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = options.printMode.isColor,
+                            onClick = {
+                                onUpdateOptions {
+                                    it.copy(
+                                        printMode = PrintJobCalculator.resolvePrintMode(
+                                            isColor = true,
+                                            dpi = it.printMode.dpi,
+                                        ),
+                                    )
+                                }
+                            },
+                            label = { Text("สี") },
+                        )
+                        FilterChip(
+                            selected = !options.printMode.isColor,
+                            onClick = {
+                                onUpdateOptions {
+                                    it.copy(
+                                        printMode = PrintJobCalculator.resolvePrintMode(
+                                            isColor = false,
+                                            dpi = it.printMode.dpi,
+                                        ),
+                                    )
+                                }
+                            },
+                            label = { Text("ขาวดำ") },
+                        )
+
+                        Spacer(Modifier.weight(1f))
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) }
+                                    },
+                                    enabled = options.copies > 1,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Remove,
+                                        contentDescription = "ลดจำนวนชุด",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "${options.copies} ชุด",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) }
+                                    },
+                                    enabled = options.copies < 99,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = "เพิ่มจำนวนชุด",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 1-Line Settings Summary Bar -> Opens full single Bottom Sheet
                     Surface(
                         onClick = { showSettingsSheet = true },
                         shape = RoundedCornerShape(12.dp),
@@ -229,7 +348,7 @@ fun PreviewScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -261,11 +380,11 @@ fun PreviewScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
                                 Text(
-                                    text = "ตั้งค่า",
+                                    text = "ตั้งค่าเพิ่ม",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 )
                             }
                         }
@@ -295,24 +414,12 @@ fun PreviewScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            val hasJobBanner = jobState.isRunning ||
-                jobState.finishedMessage != null ||
-                jobState.errorMessage != null ||
-                jobState.queuedJobs.isNotEmpty()
-            if (hasJobBanner) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    JobStatusBanner(
-                        jobState = jobState,
-                        onCancel = onCancelPrint,
-                        onDismiss = onDismissBanner,
-                        onClearQueue = onClearQueue,
-                    )
-                }
-            }
+            CompactJobStatusStrip(
+                jobState = jobState,
+                onCancel = onCancelPrint,
+                onDismiss = onDismissBanner,
+                onGoHome = onGoHome,
+            )
 
             if (isNcceUnsupported) {
                 Card(
@@ -332,7 +439,7 @@ fun PreviewScreen(
                             tint = MaterialTheme.colorScheme.error,
                         )
                         Text(
-                            "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ (เช่น G2020/G3020/TS3400) จึงถูกบล็อกการสั่งพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้ เพื่อป้องกันเครื่องรับไบต์ผิดพลาด (รอโปรโตคอล PWG-over-IVEC ใน Phase 3)",
+                            "เครื่องพิมพ์รุ่นนี้ (เช่น G2020/G3020/TS3400) ยังไม่รองรับในเวอร์ชันนี้ เพื่อป้องกันเครื่องพิมพ์รับคำสั่งผิดพลาด",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -340,140 +447,235 @@ fun PreviewScreen(
                 }
             }
 
-            // Full-Screen Document Preview Area
+            // Full-Screen Document Preview Area with Pinch-to-Zoom & Swipe Page Turn
+            var zoomScale by remember(source, pageIndex) { mutableFloatStateOf(1f) }
+            var panOffset by remember(source, pageIndex) { mutableStateOf(Offset.Zero) }
+
             val currentPageState by rememberUpdatedState(pageIndex)
             val totalPagesState by rememberUpdatedState(totalPages)
             val onPageChangeState by rememberUpdatedState(onPageChange)
+            val currentZoomState by rememberUpdatedState(zoomScale)
+            val currentPanState by rememberUpdatedState(panOffset)
 
-            val swipeModifier = if (totalPages > 1) {
-                Modifier.pointerInput(totalPages > 1) {
-                    var dragDeltaX = 0f
-                    val thresholdPx = 48.dp.toPx()
-                    detectHorizontalDragGestures(
-                        onDragStart = { dragDeltaX = 0f },
-                        onDragCancel = { dragDeltaX = 0f },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragDeltaX += dragAmount
-                        },
-                        onDragEnd = {
-                            if (dragDeltaX <= -thresholdPx && currentPageState + 1 < totalPagesState) {
-                                onPageChangeState(currentPageState + 1)
-                            } else if (dragDeltaX >= thresholdPx && currentPageState > 0) {
-                                onPageChangeState(currentPageState - 1)
-                            }
-                            dragDeltaX = 0f
-                        },
-                    )
-                }
-            } else {
-                Modifier
-            }
-
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .then(swipeModifier),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val paperModifier = if (maxHeight > 0.dp && maxWidth / maxHeight > paperRatio) {
-                        Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(paperRatio, matchHeightConstraintsFirst = true)
-                    } else {
-                        Modifier
-                            .fillMaxWidth(0.92f)
-                            .aspectRatio(paperRatio, matchHeightConstraintsFirst = false)
+                    .clipToBounds()
+                    .pointerInput(source, pageIndex) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (currentZoomState > 1.05f) {
+                                    zoomScale = 1f
+                                    panOffset = Offset.Zero
+                                } else {
+                                    zoomScale = 2.0f
+                                }
+                            },
+                        )
                     }
+                    .pointerInput(source, pageIndex, totalPages > 1) {
+                        val containerW = size.width.toFloat()
+                        val containerH = size.height.toFloat()
+                        val swipeThresholdPx = 48.dp.toPx()
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var dragXTotal = 0f
+                            var didZoomOrPan = false
+                            do {
+                                val event = awaitPointerEvent()
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val pointerCount = event.changes.count { it.pressed }
+                                if (pointerCount > 1 || zoomChange != 1f || currentZoomState > 1.03f) {
+                                    val nextZoom = (currentZoomState * zoomChange).coerceIn(1f, 3f)
+                                    val nextOffset = if (nextZoom <= 1.03f) {
+                                        Offset.Zero
+                                    } else {
+                                        val maxPanX = (containerW * (nextZoom - 1f)) / 2f
+                                        val maxPanY = (containerH * (nextZoom - 1f)) / 2f
+                                        Offset(
+                                            x = (currentPanState.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                            y = (currentPanState.y + panChange.y).coerceIn(-maxPanY, maxPanY),
+                                        )
+                                    }
+                                    zoomScale = nextZoom
+                                    panOffset = nextOffset
+                                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                                        didZoomOrPan = true
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } else if (totalPagesState > 1 && panChange != Offset.Zero) {
+                                    dragXTotal += panChange.x
+                                    if (abs(panChange.x) > abs(panChange.y)) {
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
 
-                    Box(
-                        modifier = paperModifier
-                            .shadow(4.dp, RoundedCornerShape(4.dp))
-                            .background(Color.White)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (previewBitmap != null) {
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "ตัวอย่างก่อนพิมพ์",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        if (options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
-                            val areaW = options.paperSize.printableWidthPx(300).toFloat()
-                            val areaH = options.paperSize.printableHeightPx(300).toFloat()
-                            val box = options.contentBoxPx(300)
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val leftRatio = box.left / areaW
-                                val topRatio = box.top / areaH
-                                val wRatio = box.width / areaW
-                                val hRatio = box.height / areaH
-                                drawRect(
-                                    color = Color(0x800B4F8C),
-                                    topLeft = Offset(size.width * leftRatio, size.height * topRatio),
-                                    size = Size(size.width * wRatio, size.height * hRatio),
-                                    style = Stroke(
-                                        width = 2f,
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
-                                    ),
-                                )
+                            if (!didZoomOrPan && currentZoomState <= 1.03f && totalPagesState > 1) {
+                                if (dragXTotal <= -swipeThresholdPx && currentPageState + 1 < totalPagesState) {
+                                    onPageChangeState(currentPageState + 1)
+                                } else if (dragXTotal >= swipeThresholdPx && currentPageState > 0) {
+                                    onPageChangeState(currentPageState - 1)
+                                }
                             }
                         }
-                        if (previewLoading) {
-                            CircularProgressIndicator()
+                    },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val paperModifier = if (maxHeight > 0.dp && maxWidth / maxHeight > paperRatio) {
+                            Modifier
+                                .fillMaxHeight()
+                                .aspectRatio(paperRatio, matchHeightConstraintsFirst = true)
+                        } else {
+                            Modifier
+                                .fillMaxWidth(0.92f)
+                                .aspectRatio(paperRatio, matchHeightConstraintsFirst = false)
+                        }
+
+                        Box(
+                            modifier = paperModifier
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
+                                .shadow(4.dp, RoundedCornerShape(4.dp))
+                                .background(Color.White)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (previewBitmap != null) {
+                                Image(
+                                    bitmap = previewBitmap.asImageBitmap(),
+                                    contentDescription = "ตัวอย่างก่อนพิมพ์",
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = if (options.printMode.isColor) null else grayscaleFilter,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
+                                val areaW = options.paperSize.printableWidthPx(300).toFloat()
+                                val areaH = options.paperSize.printableHeightPx(300).toFloat()
+                                val box = options.contentBoxPx(300)
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val leftRatio = box.left / areaW
+                                    val topRatio = box.top / areaH
+                                    val wRatio = box.width / areaW
+                                    val hRatio = box.height / areaH
+                                    drawRect(
+                                        color = Color(0x800B4F8C),
+                                        topLeft = Offset(size.width * leftRatio, size.height * topRatio),
+                                        size = Size(size.width * wRatio, size.height * hRatio),
+                                        style = Stroke(
+                                            width = 2f,
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                        ),
+                                    )
+                                }
+                            }
+                            if (previewLoading) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                    }
+
+                    if (options.safeBottomMargin && options.paperSize != PaperSize.PHOTO_4X6) {
+                        Text(
+                            text = "เส้นประ = แนวขอบปลอดภัย (ไม่พิมพ์ลงกระดาษ)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = if (totalPages > 1) 4.dp else 10.dp),
+                        )
+                    }
+
+                    if (totalPages > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                IconButton(
+                                    onClick = { onPageChange(pageIndex - 1) },
+                                    enabled = pageIndex > 0,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.NavigateBefore,
+                                        contentDescription = "หน้าก่อนหน้า",
+                                    )
+                                }
+                                Text(
+                                    text = "หน้า ${pageIndex + 1} / $totalPages",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                                IconButton(
+                                    onClick = { onPageChange(pageIndex + 1) },
+                                    enabled = pageIndex + 1 < totalPages,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.NavigateNext,
+                                        contentDescription = "หน้าถัดไป",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                if (totalPages > 1) {
+                if (zoomScale > 1.05f) {
                     Surface(
+                        onClick = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        },
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                        shadowElevation = 2.dp,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        shadowElevation = 3.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.padding(bottom = 12.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp),
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
-                            IconButton(
-                                onClick = { onPageChange(pageIndex - 1) },
-                                enabled = pageIndex > 0,
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.NavigateBefore,
-                                    contentDescription = "หน้าก่อนหน้า",
-                                )
-                            }
-                            Text(
-                                text = "หน้า ${pageIndex + 1} / $totalPages",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp),
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary,
                             )
-                            IconButton(
-                                onClick = { onPageChange(pageIndex + 1) },
-                                enabled = pageIndex + 1 < totalPages,
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.NavigateNext,
-                                    contentDescription = "หน้าถัดไป",
-                                )
-                            }
+                            Text(
+                                text = "รีเซ็ตซูม (${(zoomScale * 100).toInt()}%)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
@@ -517,7 +719,7 @@ private fun PreviewPrimaryCtaBar(
                     modifier = ctaModifier.heightIn(min = 56.dp),
                 ) {
                     Text(
-                        "รุ่น NCCe ยังไม่รองรับในเวอร์ชันนี้",
+                        "รุ่นนี้ยังไม่รองรับในเวอร์ชันนี้",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -578,7 +780,7 @@ private fun PreviewPrimaryCtaBar(
                     Icon(Icons.Default.Usb, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "ขอสิทธิ์ USB • $countSuffix",
+                        "อนุญาต USB • $countSuffix",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -637,10 +839,18 @@ private fun PreviewPrimaryCtaBar(
 private fun PrintSettingsSheetContent(
     source: PrintSource,
     isPdf: Boolean,
+    pageIndex: Int,
     rawPageCount: Int,
     options: PrintOptions,
     pageSummary: PageSelectionSummary,
+    activePrinter: ConnectedPrinterUi?,
+    isNcceUnsupported: Boolean,
+    isEnqueueing: Boolean,
+    isRunningOtherJob: Boolean,
+    onSelectCurrentPageOnly: () -> Unit,
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
+    onPrintFromSheet: () -> Unit,
+    onOpenPrinterSelectorFromSheet: () -> Unit,
     onDone: () -> Unit,
 ) {
     var customPageRangeMode by remember(source) { mutableStateOf(options.pageRange.isNotBlank()) }
@@ -651,6 +861,11 @@ private fun PrintSettingsSheetContent(
             customPageRangeMode = true
         }
     }
+
+    val currentPageSpec = remember(rawPageCount, pageIndex, options) {
+        PrintJobCalculator.currentPageRangeSpec(rawPageCount, pageIndex, options)
+    }
+    val isCurrentPageOnlySelected = options.pageRange.trim() == currentPageSpec
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -666,16 +881,16 @@ private fun PrintSettingsSheetContent(
                 fontWeight = FontWeight.Bold,
             )
             TextButton(onClick = onDone) {
-                Text("เสร็จสิ้น")
+                Text("ปิด")
             }
         }
         HorizontalDivider()
 
         Column(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -792,7 +1007,15 @@ private fun PrintSettingsSheetContent(
                             label = { Text("ทุกหน้า (1–$rawPageCount)") },
                         )
                         FilterChip(
-                            selected = customPageRangeMode,
+                            selected = isCurrentPageOnlySelected,
+                            onClick = {
+                                customPageRangeMode = true
+                                onSelectCurrentPageOnly()
+                            },
+                            label = { Text("เฉพาะหน้านี้ ($currentPageSpec)") },
+                        )
+                        FilterChip(
+                            selected = customPageRangeMode && !isCurrentPageOnlySelected,
                             onClick = { customPageRangeMode = true },
                             label = { Text("ระบุช่วงหน้า") },
                         )
@@ -803,6 +1026,7 @@ private fun PrintSettingsSheetContent(
                             onValueChange = { text -> onUpdateOptions { it.copy(pageRange = text) } },
                             label = { Text("ช่วงหน้า (1–$rawPageCount)") },
                             placeholder = { Text("เช่น 1-3, 5") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             singleLine = true,
                             isError = pageSummary is PageSelectionSummary.Invalid,
                             supportingText = {
@@ -865,12 +1089,12 @@ private fun PrintSettingsSheetContent(
                         .padding(end = 12.dp),
                 ) {
                     Text(
-                        "พิมพ์เงียบ (Quiet Mode)",
+                        "พิมพ์เงียบ",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "ลดเสียงกลไกและการป้อนกระดาษระหว่างพิมพ์ (เหมาะสำหรับพิมพ์ตอนกลางคืน)",
+                        "ลดเสียงกลไกและการป้อนกระดาษ (เหมาะกับตอนกลางคืน)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -921,12 +1145,12 @@ private fun PrintSettingsSheetContent(
                                     .padding(end = 12.dp),
                             ) {
                                 Text(
-                                    "ขอบล่างปลอดภัย (Safe Bottom Margin)",
+                                    "กันขอบล่างตกขอบ (รุ่น G2000/G2010)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "เว้นขอบล่าง 20 มม. (กรอบเส้นประ) ป้องกันข้อความท้ายหน้าขาดบน G2000 / G2010 / G1010",
+                                    "เว้นขอบล่าง 20 มม. (กรอบเส้นประ) ป้องกันข้อความท้ายหน้าขาด",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -958,8 +1182,52 @@ private fun PrintSettingsSheetContent(
                     }
                 }
             }
+        }
 
-            Spacer(Modifier.height(4.dp))
+        // Pinned Sheet Footer CTA
+        HorizontalDivider()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            when {
+                activePrinter == null -> {
+                    Button(
+                        onClick = onOpenPrinterSelectorFromSheet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Icon(Icons.Default.Usb, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("เชื่อมต่อเครื่องพิมพ์")
+                    }
+                }
+                !isNcceUnsupported && !isEnqueueing && pageSummary is PageSelectionSummary.Valid && activePrinter.hasPermission -> {
+                    Button(
+                        onClick = onPrintFromSheet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(PrintJobCalculator.printButtonLabel(pageSummary, isPdf, isRunningOtherJob))
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onDone,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
+                    ) {
+                        Text("เสร็จสิ้น")
+                    }
+                }
+            }
         }
     }
 }

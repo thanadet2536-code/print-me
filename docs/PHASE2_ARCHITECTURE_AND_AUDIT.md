@@ -1,12 +1,12 @@
-# PrintMe (`print-me`) — Phase 2 Architecture, Audit & UX/UI Redesign (`v0.2.2`)
+# PrintMe (`print-me`) — Phase 2 Architecture, Audit & Whole-App UX/UI Overhaul (`v0.3.0`)
 
-เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และการปรับปรุงด้านความปลอดภัย/ความเสถียร/UX-UI (**Audit Hardening & UX/UI Redesign — `v0.2.2`**) โดยยึดตามพฤติกรรมที่มีจริงในโค้ดเท่านั้น ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่และวางแผน Phase 3 ได้อย่างตรงจุด
+เอกสารนี้อธิบายสถาปัตยกรรม การออกแบบโปรโตคอล USB และการปรับปรุงด้านความปลอดภัย/ความเสถียร/UX-UI (**Audit Hardening & Whole-App UX/UI Overhaul — `v0.3.0`**) โดยยึดตามพฤติกรรมที่มีจริงในโค้ดเท่านั้น ทั้งในมุมการใช้งานจริงและเพื่อให้ **"เอไอสายรีด" (Ruthless Reviewer AI)** ใช้ตรวจช่องโหว่และวางแผน Phase 3 ได้อย่างตรงจุด
 
 ---
 
-## 1. End-to-End GitHub Releases Self-Update (ตั้งแต่ `v0.2.1` — Active ใน `v0.2.2`)
+## 1. End-to-End GitHub Releases Self-Update (ตั้งแต่ `v0.2.1` — Active ใน `v0.3.0`)
 
-แยก build flavor ชัดเจนตั้งแต่ compile time (`versionCode = 4`, `versionName = "0.2.2"`):
+แยก build flavor ชัดเจนตั้งแต่ compile time (`versionCode = 5`, `versionName = "0.3.0"`):
 
 - **`github` flavor (`io.printme.app.github`)**:
   - `SELF_UPDATE_ENABLED = true`, `DEFAULT_GITHUB_REPO = "thanadet2536-code/print-me"`

@@ -93,6 +93,16 @@
             android:foregroundServiceType="connectedDevice"
             tools:ignore="ForegroundServicePermission" />
 
+        <provider
+            android:name=".ui.PrintMeCameraFileProvider"
+            android:authorities="${applicationId}.camera.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/camera_file_paths" />
+        </provider>
+
     </application>
 
 </manifest>
