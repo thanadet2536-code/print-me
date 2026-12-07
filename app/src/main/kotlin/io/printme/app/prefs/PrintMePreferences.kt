@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.MaintenanceProtocol
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
+import io.printme.canonbjl.ScaleMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,11 +59,54 @@ class PrintMePreferences(context: Context) {
         prefs.edit().putString("last_mode", mode.id).apply()
     }
 
+    fun getLastScaleMode(): ScaleMode =
+        ScaleMode.fromId(prefs.getString("last_scale_mode", null))
+
+    fun setLastScaleMode(mode: ScaleMode) {
+        prefs.edit().putString("last_scale_mode", mode.id).apply()
+    }
+
+    fun getLastLayoutMode(): LayoutMode =
+        LayoutMode.fromId(prefs.getString("last_layout_mode", null))
+
+    fun setLastLayoutMode(mode: LayoutMode) {
+        prefs.edit().putString("last_layout_mode", mode.id).apply()
+    }
+
+    fun getSelectedPrinterKey(): String? =
+        prefs.getString("selected_printer_key", null)?.takeIf { it.isNotBlank() }
+
+    fun setSelectedPrinterKey(deviceKey: String?) {
+        prefs.edit().apply {
+            if (deviceKey.isNullOrBlank()) remove("selected_printer_key")
+            else putString("selected_printer_key", deviceKey)
+        }.apply()
+    }
+
     fun getSafeBottomMargin(defaultVal: Boolean): Boolean =
         if (prefs.contains("safe_bottom_margin")) prefs.getBoolean("safe_bottom_margin", defaultVal) else defaultVal
 
     fun setSafeBottomMargin(enabled: Boolean) {
         prefs.edit().putBoolean("safe_bottom_margin", enabled).apply()
+    }
+
+    fun getSafeBottomMarginForDevice(deviceKey: String?, defaultVal: Boolean): Boolean {
+        if (!deviceKey.isNullOrBlank()) {
+            val key = "safe_bottom_margin_$deviceKey"
+            if (prefs.contains(key)) {
+                return prefs.getBoolean(key, defaultVal)
+            }
+        }
+        return getSafeBottomMargin(defaultVal)
+    }
+
+    fun setSafeBottomMarginForDevice(deviceKey: String?, enabled: Boolean) {
+        prefs.edit().apply {
+            putBoolean("safe_bottom_margin", enabled)
+            if (!deviceKey.isNullOrBlank()) {
+                putBoolean("safe_bottom_margin_$deviceKey", enabled)
+            }
+        }.apply()
     }
 
     fun getGithubRepo(defaultVal: String): String =

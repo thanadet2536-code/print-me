@@ -12,11 +12,18 @@ import io.printme.app.update.ReleaseInfo
 import io.printme.app.usb.MaintenanceExecutionResult
 import io.printme.app.usb.PrinterTargetIdentity
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.InkTelemetryFormatter
+import io.printme.canonbjl.InkVisualLevel
+import io.printme.canonbjl.IvecStatusParser
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.MaintenanceAction
 import io.printme.canonbjl.MaintenanceProtocol
+import io.printme.canonbjl.PageSelectionSummary
 import io.printme.canonbjl.PaperSize
+import io.printme.canonbjl.PrintJobCalculator
+import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.ScaleMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -42,19 +49,26 @@ class AppPrintOptionsTest {
     }
 
     @Test
-    fun layoutModeFromIdAndDefaults() {
+    fun layoutModeAndScaleModeFromIdAndDefaults() {
         assertEquals(LayoutMode.SINGLE, LayoutMode.fromId(null))
         assertEquals(LayoutMode.SINGLE, LayoutMode.fromId("unknown"))
         assertEquals(LayoutMode.SINGLE, LayoutMode.fromId("single"))
         assertEquals(LayoutMode.TWO_UP, LayoutMode.fromId("two_up"))
 
+        assertEquals(ScaleMode.FIT, ScaleMode.fromId(null))
+        assertEquals(ScaleMode.FIT, ScaleMode.fromId("unknown"))
+        assertEquals(ScaleMode.FIT, ScaleMode.fromId("fit"))
+        assertEquals(ScaleMode.FILL, ScaleMode.fromId("fill"))
+
         val defaultOptions = PrintOptions()
         assertFalse(defaultOptions.quietMode)
         assertEquals(LayoutMode.SINGLE, defaultOptions.layoutMode)
+        assertEquals(ScaleMode.FIT, defaultOptions.scaleMode)
 
-        val quietTwoUp = PrintOptions(quietMode = true, layoutMode = LayoutMode.TWO_UP)
+        val quietTwoUp = PrintOptions(quietMode = true, layoutMode = LayoutMode.TWO_UP, scaleMode = ScaleMode.FILL)
         assertTrue(quietTwoUp.quietMode)
         assertEquals(LayoutMode.TWO_UP, quietTwoUp.layoutMode)
+        assertEquals(ScaleMode.FILL, quietTwoUp.scaleMode)
     }
 
     @Test
@@ -148,6 +162,64 @@ class AppPrintOptionsTest {
 
         val spoolEx: IOException = SpoolException("spool failed")
         assertEquals("spool failed", spoolEx.message)
+    }
+
+    @Test
+    fun printJobCalculatorAndInkTelemetryIntegrationForAppFlows() {
+        assertTrue(AppScreen.entries.contains(AppScreen.PRINTER_SELECT))
+
+        // PDF 2-Up odd pages + custom range + multi-copy
+        val opts = PrintOptions(
+            paperSize = PaperSize.A4,
+            printMode = PrintJobCalculator.resolvePrintMode(isColor = false, dpi = 300),
+            copies = 2,
+            pageRange = "1, 3-5",
+            layoutMode = LayoutMode.TWO_UP,
+            quietMode = true,
+        )
+        assertEquals(PrintMode.FAST_300_MONO, opts.printMode)
+        assertEquals(
+            "A4 · ขาวดำ · 300dpi · 2 ชุด · 2 หน้า/แผ่น · หน้า 1, 3-5 · พิมพ์เงียบ",
+            PrintJobCalculator.oneLineSummary(opts, isPdf = true),
+        )
+        val summary = PrintJobCalculator.evaluate(rawPageCount = 5, isPdf = true, options = opts) as PageSelectionSummary.Valid
+        assertEquals(listOf(0, 2, 3, 4), summary.selectedPages)
+        assertEquals(4, summary.selectedPageCount)
+        assertEquals(2, summary.sheetsPerCopy)
+        assertEquals(4, summary.totalSheets)
+        assertEquals("พิมพ์เลย • 4 แผ่น (2 แผ่น × 2 ชุด)", PrintJobCalculator.printButtonLabel(summary, isPdf = true))
+
+        // Invalid range
+        val invalid = PrintJobCalculator.evaluate(rawPageCount = 3, isPdf = true, options = opts.copy(pageRange = "5-8"))
+        assertTrue(invalid is PageSelectionSummary.Invalid)
+        assertEquals("ช่วงหน้าไม่ถูกต้อง — แตะแก้ไข", PrintJobCalculator.printButtonLabel(invalid, isPdf = true))
+
+        // Non-PDF 4x6 photo fill
+        val photoOpts = PrintOptions(
+            paperSize = PaperSize.PHOTO_4X6,
+            printMode = PrintJobCalculator.resolvePrintMode(isColor = true, dpi = 600),
+            copies = 1,
+            scaleMode = ScaleMode.FILL,
+        )
+        assertEquals("4×6\" · สี · 600dpi · 1 ชุด · เต็มแผ่น", PrintJobCalculator.oneLineSummary(photoOpts, isPdf = false))
+        val photoSummary = PrintJobCalculator.evaluate(rawPageCount = 1, isPdf = false, options = photoOpts)
+        assertEquals("เพิ่มเข้าคิว • 1 แผ่น", PrintJobCalculator.printButtonLabel(photoSummary, isPdf = false, isRunningOtherJob = true))
+
+        // End-to-end IVEC XML -> InkTelemetryFormatter.toBars
+        val xml = """<cmd><ivec:contents><ivec:operation>GetStatusResponse</ivec:operation><ivec:param_set><ivec:response>OK</ivec:response><ivec:state>Idle</ivec:state><ivec:response_detail>CIR:CL=040,BK=UK;CTK:CL,LOW,/,BK,SETZ;</ivec:response_detail></ivec:param_set></ivec:contents></cmd>"""
+        val parsedStatus = IvecStatusParser.parse(xml)!!
+        val bars = InkTelemetryFormatter.toBars(parsedStatus.inkStatuses)
+        assertEquals(2, bars.size)
+        val cl = bars.first { it.channelCode == "CL" }
+        val bk = bars.first { it.channelCode == "BK" }
+        assertEquals("สีรวม (CL)", cl.labelThai)
+        assertEquals("40%", cl.statusText)
+        assertEquals(0.40f, cl.fillFraction, 0.001f)
+        assertEquals(InkVisualLevel.PERCENTAGE, cl.visualLevel)
+        assertEquals("ดำ (BK)", bk.labelThai)
+        assertEquals("ไม่ทราบระดับ (UK)", bk.statusText)
+        assertEquals(0.50f, bk.fillFraction, 0.001f)
+        assertEquals(InkVisualLevel.UNKNOWN, bk.visualLevel)
     }
 
     @Test

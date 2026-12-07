@@ -204,7 +204,7 @@ class PrintMeService : PrintService() {
                             }
                         }
 
-                        val devKey = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { "noserial" }}"
+                        val devKey = "${device.vendorId}_${device.productId}_${detected.serial.ifBlank { targetIdentity.serial }.ifBlank { "noserial" }}"
                         val profile = prefs.getProfileOverride(devKey) ?: detected.profile
                         printerName = detected.modelName.ifBlank { profile.displayName }
 
@@ -218,7 +218,7 @@ class PrintMeService : PrintService() {
                         val safeMargin = if (hasExplicitSafeOpt) {
                             explicitSafeOpt
                         } else {
-                            prefs.getSafeBottomMargin(profile.defaultSafeBottomMargin)
+                            prefs.getSafeBottomMarginForDevice(devKey, profile.defaultSafeBottomMargin)
                         }
                         val options = PrintOptions(
                             paperSize = paper,

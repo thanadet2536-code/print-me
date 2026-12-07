@@ -35,7 +35,11 @@ import io.printme.canonbjl.InkGroup
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.MaintenanceAction
 import io.printme.canonbjl.MaintenanceProtocol
+import io.printme.canonbjl.PageSelectionSummary
+import io.printme.canonbjl.PaperSize
+import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,9 +48,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
     HOME,
+    PRINTER_SELECT,
     PREVIEW,
     MAINTENANCE,
     ID_CARD,
@@ -76,6 +82,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _currentScreen = MutableStateFlow(AppScreen.HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
 
+    private val _selectedPrinterKey = MutableStateFlow(prefs.getSelectedPrinterKey())
+    val selectedPrinterKey: StateFlow<String?> = _selectedPrinterKey.asStateFlow()
+
     private val _selectedSource = MutableStateFlow<PrintSource?>(null)
     val selectedSource: StateFlow<PrintSource?> = _selectedSource.asStateFlow()
 
@@ -83,8 +92,10 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         PrintOptions(
             paperSize = prefs.getLastSelectedPaper(),
             printMode = prefs.getLastPrintMode(),
-            safeBottomMargin = prefs.getSafeBottomMargin(true),
+            scaleMode = prefs.getLastScaleMode(),
+            safeBottomMargin = prefs.getSafeBottomMarginForDevice(prefs.getSelectedPrinterKey(), true),
             quietMode = prefs.getQuietMode(),
+            layoutMode = prefs.getLastLayoutMode(),
         ),
     )
     val options: StateFlow<PrintOptions> = _options.asStateFlow()
@@ -98,8 +109,14 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     private val _totalPages = MutableStateFlow(1)
     val totalPages: StateFlow<Int> = _totalPages.asStateFlow()
 
+    private val _rawPageCount = MutableStateFlow(1)
+    val rawPageCount: StateFlow<Int> = _rawPageCount.asStateFlow()
+
     private val _previewLoading = MutableStateFlow(false)
     val previewLoading: StateFlow<Boolean> = _previewLoading.asStateFlow()
+
+    private val _isProbingStatus = MutableStateFlow(false)
+    val isProbingStatus: StateFlow<Boolean> = _isProbingStatus.asStateFlow()
 
     private val _isEnqueueing = MutableStateFlow(false)
     val isEnqueueing: StateFlow<Boolean> = _isEnqueueing.asStateFlow()
@@ -138,6 +155,12 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     val idCardBackUri: StateFlow<Uri?> = _idCardBackUri.asStateFlow()
 
     private var deepCleanTickerJob: Job? = null
+    private var previewJob: Job? = null
+    private var previewSeq = 0L
+    private var returnScreenAfterPrinterSelect: AppScreen? = null
+    private var lastActivePrinterKey: String? = null
+    private var lastActivePrinterHasPerm: Boolean = false
+    private val lastProbeAtMsByKey = ConcurrentHashMap<String, Long>()
 
     init {
         monitor.start()
@@ -156,9 +179,16 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
+    fun resolveActivePrinter(list: List<ConnectedPrinterUi> = printers.value): ConnectedPrinterUi? {
+        val preferredKey = _selectedPrinterKey.value
+        if (!preferredKey.isNullOrBlank()) {
+            list.firstOrNull { it.deviceKey == preferredKey }?.let { return it }
+        }
+        return list.firstOrNull()
+    }
+
     private fun observePrintersForProtocolMap() {
         viewModelScope.launch {
-            var lastActiveKey: String? = printers.value.firstOrNull()?.deviceKey
             monitor.printers.collect { list ->
                 if (list.isNotEmpty()) {
                     val updated = _protocolOverrides.value.toMutableMap()
@@ -173,10 +203,42 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                         _protocolOverrides.value = updated
                     }
                 }
-                val activeKey = list.firstOrNull()?.deviceKey
-                if (activeKey != lastActiveKey) {
-                    lastActiveKey = activeKey
+
+                val activePrinter = resolveActivePrinter(list)
+                val activeKey = activePrinter?.deviceKey
+                val activeHasPerm = activePrinter?.hasPermission == true
+                val keyChanged = activeKey != lastActivePrinterKey
+                val permNewlyGranted = !keyChanged && !lastActivePrinterHasPerm && activeHasPerm
+
+                if (keyChanged) {
+                    lastActivePrinterKey = activeKey
+                    if (!jobState.value.isRunning) {
+                        PrintJobStateHolder.update {
+                            it.copy(latestStatus = null, printerStatusText = null)
+                        }
+                    }
+                    if (activePrinter != null) {
+                        val resolvedMargin = prefs.getSafeBottomMarginForDevice(
+                            activePrinter.deviceKey,
+                            activePrinter.effectiveProfile.defaultSafeBottomMargin,
+                        )
+                        if (_options.value.safeBottomMargin != resolvedMargin) {
+                            _options.value = _options.value.copy(safeBottomMargin = resolvedMargin)
+                            if (_selectedSource.value != null) {
+                                regeneratePreview()
+                            }
+                        }
+                    }
                     startDeepCleanTickerIfNeeded()
+                }
+                lastActivePrinterHasPerm = activeHasPerm
+
+                if ((keyChanged || permNewlyGranted) &&
+                    activePrinter != null &&
+                    activePrinter.hasPermission &&
+                    !CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
+                ) {
+                    probeActivePrinterStatus(force = false)
                 }
             }
         }
@@ -263,7 +325,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         startDeepCleanTickerIfNeeded()
     }
 
-    private fun activePrinterDeviceKey(): String? = printers.value.firstOrNull()?.deviceKey
+    private fun activePrinterDeviceKey(): String? = resolveActivePrinter()?.deviceKey
 
     fun deepCleanCount24h(): Int = prefs.getDeepCleanCountLast24h(activePrinterDeviceKey())
 
@@ -301,12 +363,97 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         _protocolOverrides.value = _protocolOverrides.value + (printer.deviceKey to protocol)
     }
 
+    fun openPrinterSelectorScreen() {
+        val cur = _currentScreen.value
+        if (cur != AppScreen.PRINTER_SELECT) {
+            returnScreenAfterPrinterSelect = cur
+        }
+        _currentScreen.value = AppScreen.PRINTER_SELECT
+    }
+
+    fun closePrinterSelectorScreen() {
+        val target = returnScreenAfterPrinterSelect?.takeIf { it != AppScreen.PRINTER_SELECT }
+            ?: AppScreen.HOME
+        returnScreenAfterPrinterSelect = null
+        _currentScreen.value = target
+    }
+
+    fun selectPrinter(printer: ConnectedPrinterUi) {
+        val prevActiveKey = resolveActivePrinter()?.deviceKey
+        _selectedPrinterKey.value = printer.deviceKey
+        prefs.setSelectedPrinterKey(printer.deviceKey)
+        lastActivePrinterKey = printer.deviceKey
+        lastActivePrinterHasPerm = printer.hasPermission
+
+        val resolvedSafeMargin = prefs.getSafeBottomMarginForDevice(
+            printer.deviceKey,
+            printer.effectiveProfile.defaultSafeBottomMargin,
+        )
+        if (_options.value.safeBottomMargin != resolvedSafeMargin) {
+            _options.value = _options.value.copy(safeBottomMargin = resolvedSafeMargin)
+            if (_selectedSource.value != null) {
+                regeneratePreview()
+            }
+        }
+        if (!jobState.value.isRunning && prevActiveKey != printer.deviceKey) {
+            PrintJobStateHolder.update { it.copy(latestStatus = null, printerStatusText = null) }
+        }
+        startDeepCleanTickerIfNeeded()
+        probeActivePrinterStatus(force = true)
+
+        val returnScreen = returnScreenAfterPrinterSelect
+        returnScreenAfterPrinterSelect = null
+        if (returnScreen != null && returnScreen != AppScreen.PRINTER_SELECT) {
+            _currentScreen.value = returnScreen
+        }
+    }
+
+    fun probeActivePrinterStatus(force: Boolean = false) {
+        val activePrinter = resolveActivePrinter() ?: return
+        if (!activePrinter.hasPermission ||
+            CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected) ||
+            jobState.value.isRunning ||
+            _isProbingStatus.value
+        ) {
+            return
+        }
+        val devKey = activePrinter.deviceKey
+        val now = System.currentTimeMillis()
+        val lastProbeMs = lastProbeAtMsByKey[devKey] ?: 0L
+        if (!force && now - lastProbeMs < STATUS_PROBE_DEBOUNCE_MS) {
+            return
+        }
+        if (!_isProbingStatus.compareAndSet(expect = false, update = true)) {
+            return
+        }
+        lastProbeAtMsByKey[devKey] = now
+        viewModelScope.launch {
+            try {
+                val probed = withContext(Dispatchers.IO) {
+                    CanonUsbTransport.probeQuickStatus(appContext, activePrinter.device)
+                }
+                if (probed != null && resolveActivePrinter()?.deviceKey == devKey && !jobState.value.isRunning) {
+                    PrintJobStateHolder.update {
+                        it.copy(
+                            latestStatus = probed,
+                            printerStatusText = probed.humanMessage,
+                        )
+                    }
+                }
+            } finally {
+                _isProbingStatus.value = false
+            }
+        }
+    }
+
     fun openMaintenanceScreen() {
+        returnScreenAfterPrinterSelect = null
         refreshHistories()
         _currentScreen.value = AppScreen.MAINTENANCE
     }
 
     fun openIdCardScreen() {
+        returnScreenAfterPrinterSelect = null
         _currentScreen.value = AppScreen.ID_CARD
     }
 
@@ -337,10 +484,10 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigateHome() {
-        if (_currentScreen.value == AppScreen.PREVIEW) {
-            closePreview()
-        } else {
-            _currentScreen.value = AppScreen.HOME
+        when (_currentScreen.value) {
+            AppScreen.PREVIEW -> closePreview()
+            AppScreen.PRINTER_SELECT -> closePrinterSelectorScreen()
+            else -> _currentScreen.value = AppScreen.HOME
         }
     }
 
@@ -357,7 +504,13 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     fun setProfileOverride(printer: ConnectedPrinterUi, profile: CanonModelProfile?) {
         prefs.setProfileOverride(printer.deviceKey, profile)
         if (profile != null) {
-            updateOptions { it.copy(safeBottomMargin = profile.defaultSafeBottomMargin) }
+            prefs.setSafeBottomMarginForDevice(printer.deviceKey, profile.defaultSafeBottomMargin)
+            if (printer.deviceKey == resolveActivePrinter()?.deviceKey) {
+                _options.value = _options.value.copy(safeBottomMargin = profile.defaultSafeBottomMargin)
+                if (_selectedSource.value != null) {
+                    regeneratePreview()
+                }
+            }
         }
         monitor.requestRefresh()
     }
@@ -378,29 +531,39 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
 
     private fun selectSource(source: PrintSource) {
         PrintJobStateHolder.clearBanner()
-        val activePrinter = printers.value.firstOrNull()
-        val updatedOptions = _options.value.let { cur ->
-            val withPrefs = cur.copy(
-                safeBottomMargin = if (activePrinter != null) {
-                    prefs.getSafeBottomMargin(activePrinter.effectiveProfile.defaultSafeBottomMargin)
-                } else {
-                    cur.safeBottomMargin
-                },
-                quietMode = prefs.getQuietMode(),
-            )
-            if (source is PrintSource.PdfUri) withPrefs else withPrefs.copy(layoutMode = LayoutMode.SINGLE)
-        }
+        returnScreenAfterPrinterSelect = null
+        val activePrinter = resolveActivePrinter()
+        val defaultSafeMargin = activePrinter?.effectiveProfile?.defaultSafeBottomMargin
+            ?: prefs.getSafeBottomMargin(true)
+        val updatedOptions = PrintOptions(
+            paperSize = if (source is PrintSource.IdCardSheet) PaperSize.A4 else prefs.getLastSelectedPaper(),
+            printMode = prefs.getLastPrintMode(),
+            copies = 1,
+            pageRange = "",
+            scaleMode = prefs.getLastScaleMode(),
+            rotationDegrees = 0,
+            safeBottomMargin = prefs.getSafeBottomMarginForDevice(activePrinter?.deviceKey, defaultSafeMargin),
+            quietMode = prefs.getQuietMode(),
+            layoutMode = if (source is PrintSource.PdfUri) prefs.getLastLayoutMode() else LayoutMode.SINGLE,
+        )
         _options.value = updatedOptions
         _selectedSource.value = source
         _currentScreen.value = AppScreen.PREVIEW
         _previewPageIndex.value = 0
         _totalPages.value = 1
+        _rawPageCount.value = 1
         regeneratePreview()
     }
 
     fun closePreview() {
+        ++previewSeq
+        previewJob?.cancel()
+        _previewLoading.value = false
         _selectedSource.value = null
         _previewBitmap.value = null
+        _previewPageIndex.value = 0
+        _totalPages.value = 1
+        _rawPageCount.value = 1
         _currentScreen.value = AppScreen.HOME
     }
 
@@ -413,13 +576,24 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateOptions(transform: (PrintOptions) -> PrintOptions) {
-        val next = transform(_options.value)
+        val prev = _options.value
+        val next = transform(prev)
         _options.value = next
-        prefs.setLastSelectedPaper(next.paperSize)
+        val src = _selectedSource.value
+        if (src !is PrintSource.IdCardSheet) {
+            prefs.setLastSelectedPaper(next.paperSize)
+        }
         prefs.setLastPrintMode(next.printMode)
-        prefs.setSafeBottomMargin(next.safeBottomMargin)
+        prefs.setLastScaleMode(next.scaleMode)
+        prefs.setSafeBottomMarginForDevice(activePrinterDeviceKey(), next.safeBottomMargin)
         prefs.setQuietMode(next.quietMode)
-        if (_selectedSource.value != null) {
+        if (src is PrintSource.PdfUri) {
+            prefs.setLastLayoutMode(next.layoutMode)
+        }
+        if (src != null) {
+            if (next.pageRange != prev.pageRange || next.layoutMode != prev.layoutMode) {
+                _previewPageIndex.value = 0
+            }
             regeneratePreview()
         }
     }
@@ -428,21 +602,32 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         val src = _selectedSource.value ?: return
         val opts = _options.value
         val pageIdx = _previewPageIndex.value
-        viewModelScope.launch {
+        val seq = ++previewSeq
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
             _previewLoading.value = true
             try {
                 val result = withContext(Dispatchers.IO) {
                     DocumentPrintPipeline.renderPreview(appContext, src, pageIdx, opts)
                 }
-                _totalPages.value = result.totalPages
-                _previewPageIndex.value = pageIdx.coerceIn(0, maxOf(0, result.totalPages - 1))
-                _previewBitmap.value = result.bitmap
+                if (seq == previewSeq) {
+                    _rawPageCount.value = result.rawPageCount
+                    _totalPages.value = result.totalPages
+                    _previewPageIndex.value = pageIdx.coerceIn(0, maxOf(0, result.totalPages - 1))
+                    _previewBitmap.value = result.bitmap
+                }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
-                PrintJobStateHolder.update {
-                    it.copy(errorMessage = "ไม่สามารถแสดงตัวอย่างเอกสารได้: ${e.message}")
+                if (seq == previewSeq) {
+                    PrintJobStateHolder.update {
+                        it.copy(errorMessage = "ไม่สามารถแสดงตัวอย่างเอกสารได้: ${e.message}")
+                    }
                 }
             } finally {
-                _previewLoading.value = false
+                if (seq == previewSeq) {
+                    _previewLoading.value = false
+                }
             }
         }
     }
@@ -450,7 +635,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
     fun startPrint() {
         if (_isEnqueueing.value) return
         val src = _selectedSource.value ?: return
-        val printer = printers.value.firstOrNull()
+        val printer = resolveActivePrinter()
         if (printer == null) {
             PrintJobStateHolder.update {
                 it.copy(
@@ -475,6 +660,20 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     finishedMessage = null,
                     errorMessage = "เครื่องรุ่นนี้ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้",
+                )
+            }
+            return
+        }
+        val evaluation = PrintJobCalculator.evaluate(
+            rawPageCount = _rawPageCount.value,
+            isPdf = src is PrintSource.PdfUri,
+            options = _options.value,
+        )
+        if (evaluation is PageSelectionSummary.Invalid) {
+            PrintJobStateHolder.update {
+                it.copy(
+                    finishedMessage = null,
+                    errorMessage = evaluation.errorMessage,
                 )
             }
             return
@@ -733,5 +932,6 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
 
     companion object {
         private const val AUTO_CHECK_INTERVAL_MS = 12 * 3600_000L
+        private const val STATUS_PROBE_DEBOUNCE_MS = 15_000L
     }
 }
