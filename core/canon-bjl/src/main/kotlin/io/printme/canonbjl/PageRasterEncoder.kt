@@ -4,6 +4,7 @@ package io.printme.canonbjl
 enum class PrinterProtocolFamily {
     CANON_BJRASTER3,
     HP_ZJSTREAM_Z2,
+    EPSON_ESCPR,
 }
 
 interface PageRasterEncoder {

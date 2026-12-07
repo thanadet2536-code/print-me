@@ -109,6 +109,7 @@ import io.printme.canonbjl.PageSelectionSummary
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import io.printme.canonbjl.ScaleMode
 import kotlin.math.abs
 
@@ -1001,6 +1002,7 @@ private fun PrintSettingsSheetContent(
             }
 
             // 3. Quality
+            val isEpsonEscpr = activePrinter?.effectiveProfile?.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("คุณภาพ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1011,7 +1013,15 @@ private fun PrintSettingsSheetContent(
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 300))
                             }
                         },
-                        label = { Text(if (supportsColor) "เร็ว 300 DPI" else "ประหยัดผงหมึก (EconoMode)") },
+                        label = {
+                            Text(
+                                when {
+                                    !supportsColor -> "ประหยัดผงหมึก (EconoMode)"
+                                    isEpsonEscpr -> "มาตรฐาน (360 DPI)"
+                                    else -> "เร็ว 300 DPI"
+                                },
+                            )
+                        },
                     )
                     FilterChip(
                         selected = options.printMode.dpi >= 600,
@@ -1020,7 +1030,15 @@ private fun PrintSettingsSheetContent(
                                 it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 600))
                             }
                         },
-                        label = { Text(if (supportsColor) "คมชัด 600 DPI" else "คมชัด (FastRes 1200)") },
+                        label = {
+                            Text(
+                                when {
+                                    !supportsColor -> "คมชัด (FastRes 1200)"
+                                    isEpsonEscpr -> "ละเอียดสูง (High Quality)"
+                                    else -> "คมชัด 600 DPI"
+                                },
+                            )
+                        },
                     )
                 }
             }

@@ -58,6 +58,12 @@ class AppPrintOptionsTest {
         assertFalse(hp.supportsQuietMode)
         assertFalse(hp.defaultSafeBottomMargin)
 
+        val epson = CanonModelProfile.EPSON_ECOTANK_L3210
+        assertEquals(PrinterProtocolFamily.EPSON_ESCPR, epson.protocolFamily)
+        assertTrue(epson.supportsColor)
+        assertTrue(epson.supportsQuietMode)
+        assertFalse(epson.defaultSafeBottomMargin)
+
         val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
         assertEquals(1, tonerBars.size)
         assertEquals("โทนเนอร์ดำ (Toner)", tonerBars[0].labelThai)

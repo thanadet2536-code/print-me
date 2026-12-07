@@ -18,6 +18,7 @@ import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
 import io.printme.canonbjl.CanonBjlEncoder
 import io.printme.canonbjl.CanonModelProfile
+import io.printme.canonbjl.EpsonEscprEncoder
 import io.printme.canonbjl.HpZjStreamEncoder
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PageRangeParser
@@ -259,11 +260,19 @@ object DocumentPrintPipeline {
         profile: CanonModelProfile,
         options: PrintOptions,
         onSync: ((String) -> Unit)?,
+        totalPagesHint: Int = 0,
     ): PageRasterEncoder = when (profile.protocolFamily) {
         PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpZjStreamEncoder(
             out = out,
             paperSize = options.paperSize,
             printMode = options.printMode,
+        )
+        PrinterProtocolFamily.EPSON_ESCPR -> EpsonEscprEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+            quietMode = options.quietMode,
+            totalPagesHint = totalPagesHint,
         )
         PrinterProtocolFamily.CANON_BJRASTER3 -> CanonBjlEncoder(
             out = out,
@@ -274,6 +283,29 @@ object DocumentPrintPipeline {
             quietModeOverride = if (options.quietMode) true else null,
         )
     }
+
+    private fun computeTargetRect(encoder: PageRasterEncoder, options: PrintOptions): RectF {
+        val box = options.contentBoxPx(encoder.dpi, encoder.printableWidthPx, encoder.printableHeightPx)
+        return RectF(
+            box.left.toFloat(),
+            box.top.toFloat(),
+            (box.left + box.width).toFloat(),
+            (box.top + box.height).toFloat(),
+        )
+    }
+
+    private fun computePdfTotalSheetsHint(pfd: ParcelFileDescriptor, options: PrintOptions): Int =
+        PdfRenderer(pfd).use { renderer ->
+            val pages = try {
+                PageRangeParser.parse(options.pageRange, renderer.pageCount)
+            } catch (_: IllegalArgumentException) {
+                emptyList()
+            }
+            val copies = options.copies.coerceIn(1, 99)
+            val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
+            val sheetsPerCopy = if (useTwoUp) (pages.size + 1) / 2 else pages.size
+            sheetsPerCopy * copies
+        }
 
     /**
      * Streams a print source through the selected [PageRasterEncoder] in constant-RAM 256-line horizontal bands.
@@ -288,26 +320,48 @@ object DocumentPrintPipeline {
         onProgress: (currentPage: Int, totalPages: Int, message: String) -> Unit,
         cancelled: () -> Boolean,
     ) {
+        val copies = options.copies.coerceIn(1, 99)
+        if (source is PrintSource.PdfUri) {
+            openSeekablePdf(context, source.uri) { pfd ->
+                val hint = computePdfTotalSheetsHint(pfd, options)
+                val encoder = createEncoder(
+                    out = out,
+                    profile = profile,
+                    options = options,
+                    onSync = onSync,
+                    totalPagesHint = hint,
+                )
+                val targetRect = computeTargetRect(encoder, options)
+                encoder.startJob()
+                streamPdfFromFd(
+                    pfd = pfd,
+                    encoder = encoder,
+                    options = options,
+                    targetRect = targetRect,
+                    onProgress = onProgress,
+                    cancelled = cancelled,
+                )
+                if (!cancelled()) {
+                    encoder.endJob()
+                }
+            }
+            return
+        }
+
         val encoder = createEncoder(
             out = out,
             profile = profile,
             options = options,
             onSync = onSync,
+            totalPagesHint = copies,
         )
         val dpi = encoder.dpi
         val areaW = encoder.printableWidthPx
         val areaH = encoder.printableHeightPx
-        val box = options.contentBoxPx(dpi, areaW, areaH)
-        val targetRect = RectF(
-            box.left.toFloat(),
-            box.top.toFloat(),
-            (box.left + box.width).toFloat(),
-            (box.top + box.height).toFloat(),
-        )
+        val targetRect = computeTargetRect(encoder, options)
 
         encoder.startJob()
         try {
-            val copies = options.copies.coerceIn(1, 99)
             when (source) {
                 is PrintSource.TestPage -> {
                     val row = IntArray(areaW)
@@ -436,18 +490,7 @@ object DocumentPrintPipeline {
                         backBmp?.recycle()
                     }
                 }
-                is PrintSource.PdfUri -> {
-                    openSeekablePdf(context, source.uri) { pfd ->
-                        streamPdfFromFd(
-                            pfd = pfd,
-                            encoder = encoder,
-                            options = options,
-                            targetRect = targetRect,
-                            onProgress = onProgress,
-                            cancelled = cancelled,
-                        )
-                    }
-                }
+                is PrintSource.PdfUri -> Unit
             }
             if (!cancelled()) {
                 encoder.endJob()
@@ -467,6 +510,7 @@ object DocumentPrintPipeline {
         out: OutputStream,
         profile: CanonModelProfile,
         options: PrintOptions,
+        requestedPageRanges: List<IntRange> = emptyList(),
         onSync: ((String) -> Unit)? = null,
         onProgress: (currentPage: Int, totalPages: Int, message: String) -> Unit,
         cancelled: () -> Boolean,
@@ -479,24 +523,32 @@ object DocumentPrintPipeline {
                 }
             }
             ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { seekable ->
+                val resolvedRange = if (options.pageRange.isBlank() && requestedPageRanges.isNotEmpty()) {
+                    PdfRenderer(seekable).use { renderer ->
+                        PageRangeParser.resolveSystemPrintPageRange(requestedPageRanges, renderer.pageCount)
+                    }
+                } else {
+                    options.pageRange
+                }
+                val effectiveOptions = if (resolvedRange != options.pageRange) {
+                    options.copy(pageRange = resolvedRange)
+                } else {
+                    options
+                }
+                val hint = computePdfTotalSheetsHint(seekable, effectiveOptions)
                 val encoder = createEncoder(
                     out = out,
                     profile = profile,
-                    options = options,
+                    options = effectiveOptions,
                     onSync = onSync,
+                    totalPagesHint = hint,
                 )
-                val box = options.contentBoxPx(encoder.dpi, encoder.printableWidthPx, encoder.printableHeightPx)
-                val targetRect = RectF(
-                    box.left.toFloat(),
-                    box.top.toFloat(),
-                    (box.left + box.width).toFloat(),
-                    (box.top + box.height).toFloat(),
-                )
+                val targetRect = computeTargetRect(encoder, effectiveOptions)
                 encoder.startJob()
                 streamPdfFromFd(
                     pfd = seekable,
                     encoder = encoder,
-                    options = options,
+                    options = effectiveOptions,
                     targetRect = targetRect,
                     onProgress = onProgress,
                     cancelled = cancelled,

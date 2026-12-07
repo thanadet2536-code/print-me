@@ -96,4 +96,52 @@ class CanonModelDetectorTest {
         )
         assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, p1606dn.profile)
     }
+
+    @Test
+    fun detectsEpsonEcoTankL3210AndSiblings() {
+        val l3210 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+            productId = 0x1188,
+            deviceId = "MFG:EPSON;CMD:ESCPL2,BDC,D4,D4PX,ESCPR1,END4;MDL:L3210 Series;CLS:PRINTER;DES:EPSON L3210 Series;SERN:XYZ987654;",
+        )
+        assertEquals(CanonModelProfile.EPSON_ECOTANK_L3210, l3210.profile)
+        assertEquals(PrinterProtocolFamily.EPSON_ESCPR, l3210.profile.protocolFamily)
+        assertTrue(l3210.profile.supportsColor)
+        assertTrue(l3210.profile.supportsQuietMode)
+        assertFalse(l3210.profile.defaultSafeBottomMargin)
+        assertFalse(l3210.isNewerNcceModel)
+        assertFalse(l3210.supportsBjraster3)
+        assertFalse(l3210.supportsZjStream)
+        assertTrue(l3210.supportsEscpr)
+        assertEquals("L3210 Series", l3210.modelName)
+        assertEquals("XYZ987654", l3210.serial)
+
+        for (pid in listOf(0x1188, 0x118A, 0x1142)) {
+            val byPid = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals(CanonModelProfile.EPSON_ECOTANK_L3210, byPid.profile)
+            assertEquals("Epson", byPid.manufacturer)
+        }
+
+        for (mdlName in listOf("L3110 Series", "L3250 Series", "EPSON L1210 Series", "L5290 Series")) {
+            val sibling = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+                productId = 0x9990,
+                deviceId = "MFG:EPSON;MDL:$mdlName;CLS:PRINTER;",
+            )
+            assertEquals("Expected Epson EcoTank profile for $mdlName", CanonModelProfile.EPSON_ECOTANK_L3210, sibling.profile)
+        }
+
+        val genericEpson = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.EPSON_VENDOR_ID,
+            productId = 0x1234,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.EPSON_ECOTANK_L3210, genericEpson.profile)
+        assertTrue(genericEpson.supportsEscpr)
+        assertFalse(genericEpson.supportsZjStream)
+    }
 }

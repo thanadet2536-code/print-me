@@ -46,7 +46,7 @@ fun DiagnosticsDialog(
         appendLine("Protocol Family: ${printer.effectiveProfile.protocolFamily}")
         appendLine("Maintenance Protocol: ${resolvedProtocol.id} (${resolvedProtocol.displayName}) [override=${protocolOverride.id}]")
         appendLine("CMD: ${printer.detected.commands.joinToString(", ").ifEmpty { "(none)" }}")
-        appendLine("Supports BJRaster3: ${printer.detected.supportsBjraster3}, ZjStream: ${printer.detected.supportsZjStream}, NCCe flag: ${printer.detected.isNewerNcceModel}")
+        appendLine("Supports BJRaster3: ${printer.detected.supportsBjraster3}, ZjStream: ${printer.detected.supportsZjStream}, ESC/P-R: ${printer.detected.supportsEscpr}, NCCe flag: ${printer.detected.isNewerNcceModel}")
         appendLine("Smart Install CD-ROM Mode: ${printer.isSmartInstallMode}")
         appendLine("Raw IEEE-1284 Device ID:")
         appendLine(printer.detected.rawDeviceId.ifEmpty { "(ยังไม่อ่านได้ / ต้องกดอนุญาต USB ก่อน)" })
@@ -76,7 +76,7 @@ fun DiagnosticsDialog(
                 } else {
                     latestStatus.rawXml
                 }
-                appendLine("Raw PJL / IVEC Status:")
+                appendLine("Raw PJL / IVEC / BDC Status:")
                 appendLine(snippet)
             }
         }

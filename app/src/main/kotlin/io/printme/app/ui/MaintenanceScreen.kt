@@ -139,6 +139,7 @@ fun MaintenanceScreen(
         )
     }
     val isHpLaser = resolvedProtocol == MaintenanceProtocol.HP_PJL
+    val isEpsonRemote = resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE
     var guideExpanded by remember(activePrinter?.deviceKey, isHpLaser) {
         mutableStateOf(activePrinter == null || isHpLaser)
     }
@@ -202,7 +203,7 @@ fun MaintenanceScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (canSendUsb && activePrinter?.hasPermission == true) {
+                                color = if (canSendUsb && activePrinter.hasPermission) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
                                     statusDotColor
@@ -420,21 +421,23 @@ fun MaintenanceScreen(
                     fontWeight = FontWeight.Bold,
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    InkGroup.entries.forEach { group ->
-                        val shortLabel = when (group) {
-                            InkGroup.ALL -> "ทุกสี"
-                            InkGroup.BLACK -> "หมึกดำ"
-                            InkGroup.COLOR -> "หมึกสี"
+                if (!isEpsonRemote) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        InkGroup.entries.forEach { group ->
+                            val shortLabel = when (group) {
+                                InkGroup.ALL -> "ทุกสี"
+                                InkGroup.BLACK -> "หมึกดำ"
+                                InkGroup.COLOR -> "หมึกสี"
+                            }
+                            FilterChip(
+                                selected = selectedInkGroup == group,
+                                onClick = { selectedInkGroup = group },
+                                label = { Text(shortLabel) },
+                            )
                         }
-                        FilterChip(
-                            selected = selectedInkGroup == group,
-                            onClick = { selectedInkGroup = group },
-                            label = { Text(shortLabel) },
-                        )
                     }
                 }
 
@@ -454,7 +457,11 @@ fun MaintenanceScreen(
                 val cleanRegularSupported = CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol)
                 MaintenanceActionCard(
                     title = "ล้างหัวพิมพ์ปกติ",
-                    subtitle = "ใช้ ~1 นาที • หมึก: ${selectedInkGroup.displayName} • แก้เส้นขาดเล็กน้อย",
+                    subtitle = if (isEpsonRemote) {
+                        "ใช้ ~1–2 นาที • ล้างหัวพิมพ์ทุกสี (BK/C/M/Y) • แก้เส้นขาดเล็กน้อย"
+                    } else {
+                        "ใช้ ~1 นาที • หมึก: ${selectedInkGroup.displayName} • แก้เส้นขาดเล็กน้อย"
+                    },
                     buttonLabel = "ล้างหัวพิมพ์ปกติ",
                     icon = Icons.Default.CleaningServices,
                     enabled = canSendUsb && cleanRegularSupported,
@@ -472,20 +479,37 @@ fun MaintenanceScreen(
                 } else {
                     "ล้างหัวพิมพ์ขั้นลึก (~2.5 นาที)"
                 }
-                MaintenanceActionCard(
-                    title = "ล้างหัวพิมพ์ขั้นลึก",
-                    subtitle = "ใช้หมึกสูงมาก • ใช้เมื่อล้างปกติแล้วเส้นยังไม่ออก (มีระบบพัก 10 นาที)",
-                    buttonLabel = deepCleanButtonLabel,
-                    icon = Icons.Default.WaterDrop,
-                    enabled = canSendUsb && deepCleanSupported && deepCleanRestRemainingSec <= 0L,
-                    prominent = true,
-                    isWarning = true,
-                    onClick = { showDeepCleanConfirm = true },
-                )
+                if (deepCleanSupported) {
+                    MaintenanceActionCard(
+                        title = "ล้างหัวพิมพ์ขั้นลึก",
+                        subtitle = "ใช้หมึกสูงมาก • ใช้เมื่อล้างปกติแล้วเส้นยังไม่ออก (มีระบบพัก 10 นาที)",
+                        buttonLabel = deepCleanButtonLabel,
+                        icon = Icons.Default.WaterDrop,
+                        enabled = canSendUsb && deepCleanRestRemainingSec <= 0L,
+                        prominent = true,
+                        isWarning = true,
+                        onClick = { showDeepCleanConfirm = true },
+                    )
+                } else if (isEpsonRemote) {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Epson EcoTank ล้างทุกสีในโหมดล้างปกติ • หากต้องการไล่น้ำหมึกแรง (Power Cleaning) โปรดดูคำเตือนและวิธีทำในคู่มือด้านล่าง",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
 
                 // 3. Secondary Paper Feed & Quiet Mode Section
                 Text(
-                    "การป้อนกระดาษ & โหมดเงียบ",
+                    if (isEpsonRemote) "ปุ่มกดหน้าเครื่อง & คำแนะนำเพิ่มเติม" else "การป้อนกระดาษ & โหมดเงียบ",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -507,7 +531,11 @@ fun MaintenanceScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                "เครื่องพิมพ์รุ่นนี้สั่งล้างลูกยางดึงกระดาษ (เลข 6), เช็ดแผ่นรองรางกระดาษ (เลข 7) และโหมดเงียบได้จากปุ่มบนตัวเครื่องโดยตรง",
+                                if (isEpsonRemote) {
+                                    "เครื่องพิมพ์ Epson EcoTank สามารถกดปุ่ม Stop (สามเหลี่ยมสีแดง) หน้าเครื่องเพื่อเช็กหัวพิมพ์/ล้างหัวพิมพ์ รวมถึงตั้งโหมดพิมพ์เงียบรายชิ้นงานในหน้าตั้งค่าการพิมพ์ได้"
+                                } else {
+                                    "เครื่องพิมพ์รุ่นนี้สั่งล้างลูกยางดึงกระดาษ (เลข 6), เช็ดแผ่นรองรางกระดาษ (เลข 7) และโหมดเงียบได้จากปุ่มบนตัวเครื่องโดยตรง"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -519,7 +547,7 @@ fun MaintenanceScreen(
                             ) {
                                 Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("ดูวิธีกดปุ่มหน้าเครื่อง (เลข 6 / เลข 7)")
+                                Text(if (isEpsonRemote) "ดูคู่มือปุ่มกด & ไฟเตือน Epson L3210" else "ดูวิธีกดปุ่มหน้าเครื่อง (เลข 6 / เลข 7)")
                             }
                         }
                     }
@@ -728,6 +756,14 @@ fun MaintenanceScreen(
                                     },
                                     label = { Text("HP M12a") },
                                 )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.EPSON_ECOTANK_L3210,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.EPSON_ECOTANK_L3210
+                                        fallbackGuideModelHint = "Epson EcoTank L3210"
+                                    },
+                                    label = { Text("Epson L3210") },
+                                )
                             }
                         }
 
@@ -809,10 +845,20 @@ fun MaintenanceScreen(
 
                     if (advancedProtocolExpanded) {
                         Spacer(Modifier.height(10.dp))
-                        val protocolChoices = if (activePrinter?.effectiveProfile?.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
-                            listOf(MaintenanceProtocol.AUTO, MaintenanceProtocol.HP_PJL)
-                        } else {
-                            MaintenanceProtocol.entries.filter { it != MaintenanceProtocol.HP_PJL }
+                        val protocolChoices = when (activePrinter?.effectiveProfile?.protocolFamily) {
+                            PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.HP_PJL,
+                            )
+                            PrinterProtocolFamily.EPSON_ESCPR -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.EPSON_REMOTE,
+                            )
+                            else -> listOf(
+                                MaintenanceProtocol.AUTO,
+                                MaintenanceProtocol.IVEC_XML,
+                                MaintenanceProtocol.BJL_CLASSIC,
+                            )
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             protocolChoices.forEach { protocol ->
@@ -949,7 +995,7 @@ private fun LiveTelemetryCard(
                     )
                     if (!isLaser) {
                         Text(
-                            "หมายเหตุรุ่นแทงก์ (G1000/G2000/G2010): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
+                            "หมายเหตุรุ่นแทงก์ (Canon G-Series / Epson EcoTank): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

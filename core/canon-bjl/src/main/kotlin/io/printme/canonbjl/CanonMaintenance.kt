@@ -8,6 +8,7 @@ enum class MaintenanceProtocol(val id: String, val displayName: String) {
     IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
     BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
     HP_PJL("hp_pjl", "HP PJL (LaserJet Pro M12a / M12w / P1102)"),
+    EPSON_REMOTE("epson_remote", "Epson Remote Mode (EcoTank L3210 / L3110 / L3250)"),
     ;
 
     companion object {
@@ -67,7 +68,8 @@ data class HardwareMaintenanceGuide(
 
 /**
  * Dual-protocol Canon maintenance command builder (`IVEC_XML` / `cmdtocanonij3` and
- * `BJL_CLASSIC` / `cmdtocanonij2`), HP PJL status polling (`HP_PJL`), plus Thai hardware cheat sheets.
+ * `BJL_CLASSIC` / `cmdtocanonij2`), HP PJL status polling (`HP_PJL`),
+ * Epson Remote Mode (`EPSON_REMOTE`), plus Thai hardware cheat sheets.
  */
 object CanonMaintenance {
     const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
@@ -76,6 +78,7 @@ object CanonMaintenance {
     private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
     private val NCCE_MODEL_REGEX = Regex("G[1234]0[267]0|TS3[34]\\d\\d|TR4[56]\\d\\d", RegexOption.IGNORE_CASE)
     private val HP_LASER_REGEX = Regex("LASERJET.*(?:M12|P1102|P1566|P1606)", RegexOption.IGNORE_CASE)
+    private val EPSON_ECOTANK_REGEX = Regex("ECOTANK|EPSON.*L\\d{4}|\\b(?:L111\\d|L12[15]\\d|L31[0156]\\d|L32[0156]\\d|L35[56]\\d|L41[56]\\d|L426\\d|L519\\d|L529\\d|ET-[1234]\\d{3})\\b", RegexOption.IGNORE_CASE)
     private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
 
     fun isUnsupportedNcceModel(detected: DetectedPrinterInfo): Boolean {
@@ -93,6 +96,11 @@ object CanonMaintenance {
         if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
             return action == MaintenanceAction.STATUS_REFRESH
         }
+        if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
+            return action == MaintenanceAction.STATUS_REFRESH ||
+                action == MaintenanceAction.NOZZLE_CHECK ||
+                action == MaintenanceAction.CLEAN_REGULAR
+        }
         if (resolvedProtocol == MaintenanceProtocol.IVEC_XML) {
             return action == MaintenanceAction.STATUS_REFRESH ||
                 action == MaintenanceAction.NOZZLE_CHECK ||
@@ -109,6 +117,17 @@ object CanonMaintenance {
         if (isActionSupported(action, resolvedProtocol)) return null
         if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
             return "เครื่องพิมพ์ HP LaserJet Pro M12a/M12w ใช้ผงหมึกเลเซอร์ (HP 79A / CF279A) จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ HP PJL และดูคู่มือแก้ไขปัญหาด้านล่าง"
+        }
+        if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
+            val epsonHint = when (action) {
+                MaintenanceAction.CLEAN_DEEP -> "Epson EcoTank ใช้คำสั่ง 'ล้างหัวพิมพ์ปกติ' ผ่าน USB เพื่อล้างทั้ง 4 สี; หากเส้นยังขาดรุนแรงให้ดูวิธีทำ Power Cleaning (พักเครื่อง 12 ชม.) ในคู่มือหน้าเครื่องด้านล่าง"
+                MaintenanceAction.QUIET_MODE_ON,
+                MaintenanceAction.QUIET_MODE_OFF -> "สามารถเปิด/ปิดโหมดพิมพ์เงียบรายชิ้นงานได้ในหน้าตั้งค่าการพิมพ์ก่อนสั่งพิมพ์ (ESC/P-R)"
+                MaintenanceAction.ROLLER_CLEAN,
+                MaintenanceAction.BOTTOM_PLATE_CLEAN -> "ให้ใช้กระดาษ A4 พิมพ์ซ้ำเพื่อไล่ฝุ่นลูกยางหรือเช็ดด้วยผ้าหมาดตามคู่มือ Epson EcoTank ด้านล่าง"
+                else -> "โปรดดูคู่มือปุ่มกดหน้าเครื่อง Epson EcoTank ด้านล่าง"
+            }
+            return "Epson Remote Mode ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — $epsonHint"
         }
         val buttonHint = when (action) {
             MaintenanceAction.ROLLER_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 6 แทน"
@@ -129,6 +148,9 @@ object CanonMaintenance {
         if (profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
             return MaintenanceProtocol.HP_PJL
         }
+        if (profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR) {
+            return MaintenanceProtocol.EPSON_REMOTE
+        }
         if (override != MaintenanceProtocol.AUTO) return override
         return if (
             productId in IVEC_PIDS ||
@@ -148,10 +170,10 @@ object CanonMaintenance {
         jobId: String = "00000001",
     ): ByteArray {
         if (action == MaintenanceAction.STATUS_REFRESH) {
-            return if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
-                HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
-            } else {
-                IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+            return when (resolvedProtocol) {
+                MaintenanceProtocol.HP_PJL -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+                MaintenanceProtocol.EPSON_REMOTE -> EpsonRemoteCommands.STATUS_QUERY
+                else -> IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
             }
         }
 
@@ -166,6 +188,17 @@ object CanonMaintenance {
                 unsupportedActionReasonThai(action, effectiveProtocol)
                     ?: "Unsupported maintenance action $action for $effectiveProtocol",
             )
+        }
+
+        if (effectiveProtocol == MaintenanceProtocol.EPSON_REMOTE) {
+            return when (action) {
+                MaintenanceAction.NOZZLE_CHECK -> EpsonRemoteCommands.buildNozzleCheckPayload()
+                MaintenanceAction.CLEAN_REGULAR -> EpsonRemoteCommands.buildHeadCleaningPayload()
+                else -> throw IllegalArgumentException(
+                    unsupportedActionReasonThai(action, effectiveProtocol)
+                        ?: "Unsupported maintenance action $action for $effectiveProtocol",
+                )
+            }
         }
 
         val out = ByteArrayOutputStream()
@@ -222,6 +255,54 @@ object CanonMaintenance {
         productId: Int = 0,
         modelName: String = "",
     ): HardwareMaintenanceGuide {
+        val isEpsonEcoTankFamily = profile == CanonModelProfile.EPSON_ECOTANK_L3210 ||
+            productId in CanonModelDetector.EPSON_ECOTANK_PIDS ||
+            EPSON_ECOTANK_REGEX.containsMatchIn(modelName)
+
+        if (isEpsonEcoTankFamily) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "Epson EcoTank L3210 / L3250 / L3110 / L1210 (แทงก์หมึก Epson 003)",
+                inkNoteThai = "หมายเหตุหมึกขวดแท้ Epson 003 (BK/C/M/Y): แทงก์เป็นระบบหัวล็อกเติมไม่หก (Key-Lock) ไม่สามารถเสียบผิดสีได้ ควรตรวจระดับน้ำหมึกผ่านช่องใสหน้าแทงก์สม่ำเสมอและเติมก่อนต่ำกว่าเส้นล่างเพื่อป้องกันอากาศเข้าสายหมึก (หลังล้างหัว/ชาร์จหมึกแรงควรพักหัวพิมพ์ 12 ชม. เพื่อให้ฟองอากาศยุบตัว)",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "กด Stop + Power (ตอนเปิดเครื่อง)",
+                        title = "พิมพ์ลายตรวจเช็กหัวพิมพ์ (Nozzle Check)",
+                        stepsThai = "1. ปิดเครื่องพิมพ์ให้สนิทและใส่กระดาษ A4 ในถาดหลัง\n2. กดปุ่ม Stop (รูปสามเหลี่ยมวงกลมสีแดง) ค้างไว้พร้อมกับกดปุ่ม Power เปิดเครื่อง ค้างไว้ ~5 วินาทีจนไฟ Power กระพริบ แล้วปล่อยพร้อมกัน",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กด Stop ค้าง 5 วิ (ขณะเครื่องเปิดอยู่)",
+                        title = "ล้างหัวพิมพ์ปกติ (Head Cleaning)",
+                        stepsThai = "เมื่อเครื่องเปิดและไฟ Power ติดนิ่ง ให้กดปุ่ม Stop (รูปสามเหลี่ยมวงกลมสีแดง) ค้างไว้ 5 วินาทีจนไฟ Power เริ่มกระพริบแล้วปล่อยนิ้ว รอประมาณ 1–2 นาทีจนไฟ Power หยุดกระพริบ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ปุ่มถ่ายเอกสารขาวดำ + สี",
+                        title = "ถ่ายเอกสารด่วน / โหมดประหยัด (Copy & Draft Copy)",
+                        stepsThai = "วางต้นฉบับบนกระจกสแกนเนอร์ -> กดปุ่ม Black Copy (ถ่ายขาวดำ) หรือ Color Copy (ถ่ายสี) — หากต้องการถ่ายแบบร่างความเร็วสูง ให้กดปุ่ม Black Copy และ Color Copy พร้อมกัน",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟหยดหมึกติดค้าง / กระพริบ",
+                        title = "หมึกใกล้หมด หรือถึงรอบเช็กน้ำหมึกในแทงก์",
+                        stepsThai = "ตรวจช่องใสหน้าเครื่องทั้ง 4 สี เติมหมึก Epson 003 ให้เรียบร้อย หากเครื่องเตือนหลังเติมเต็มแล้วให้กดปุ่ม Stop ค้าง 5 วินาทีเพื่อยืนยันระดับหมึกใหม่",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟกระดาษติด/กระพริบ (Paper LED)",
+                        title = "กระดาษหมด หรือกระดาษติด (Paper Out / Paper Jam)",
+                        stepsThai = "ตรวจถาดหลังหากกระดาษหมดให้เติม A4 แล้วกดปุ่ม Stop; หากกระดาษติดให้ปิดเครื่อง ยกชุดสแกนเนอร์/ฝาครอบด้านบนแล้วค่อยๆ ดึงกระดาษออกสองมืออย่างเบามือ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟหยดหมึก + ไฟกระดาษกระพริบสลับกัน (E-11)",
+                        title = "แผ่นซับหมึกทิ้งเต็มอายุการใช้งาน (Ink Pad End of Service Life)",
+                        stepsThai = "เครื่องแจ้งว่าซับหมึกทิ้งด้านในเต็ม (ต้องเปลี่ยนแผ่นซับหมึก/Maintenance Box ที่ศูนย์บริการ Epson หรือผู้เชี่ยวชาญ) ควรงดสั่งล้างหัวพิมพ์ซ้ำ",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "Power Cleaning (ล้างขั้นสูง)",
+                        title = "ข้อควรระวังก่อนล้างหมึกขั้นรุนแรง",
+                        stepsThai = "การไล่น้ำหมึกแรง (Power Cleaning) ใช้น้ำหมึกจำนวนมากและเพิ่มภาระซับหมึก — ควรตรวจสอบให้หมึกในแทงก์มีเกินครึ่งก่อนทำ และหลังทำต้องพักหัวพิมพ์อย่างน้อย 12 ชั่วโมงก่อนทำซ้ำ",
+                    ),
+                ),
+            )
+        }
+
         val isHpLaserFamily = profile == CanonModelProfile.HP_LASERJET_PRO_M12A ||
             productId in CanonModelDetector.HP_ZJSTREAM_PRO_PIDS ||
             HP_LASER_REGEX.containsMatchIn(modelName)
