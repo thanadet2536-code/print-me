@@ -20,9 +20,9 @@ internal fun isCardQuadrilateral(corners: List<CardPoint>): Boolean {
 
 internal object IdCardBoundaryDetector {
     private const val ANGLE_BINS = 90
-    private const val VOTE_RADIUS = 5
+    private const val VOTE_RADIUS = 13
     private const val MIN_GRADIENT = 12
-    private const val MAX_LINES = 46
+    private const val MAX_LINES = 52
     private const val MAX_CANDIDATES = 180
     private val cosines = FloatArray(ANGLE_BINS) { cos(it * PI / ANGLE_BINS).toFloat() }
     private val sines = FloatArray(ANGLE_BINS) { sin(it * PI / ANGLE_BINS).toFloat() }
@@ -34,7 +34,7 @@ internal object IdCardBoundaryDetector {
 
     fun detect(pixels: IntArray, width: Int, height: Int): List<CardPoint>? {
         if (width < 32 || height < 32) return null
-        val edges = gradients(pixels, width, height)
+        val edges = gradients(smooth(pixels, width, height), width, height)
         val center = CardPoint((width - 1) / 2f, (height - 1) / 2f)
         val lines = findLines(edges, width, height, center)
         val pairs = oppositeSides(lines, minOf(width, height) * 0.15f)
@@ -51,8 +51,8 @@ internal object IdCardBoundaryDetector {
                 val b = intersect(first.first, second.second, center) ?: continue
                 val c = intersect(first.second, second.second, center) ?: continue
                 val d = intersect(first.second, second.first, center) ?: continue
-                if (!inside(a, width, height) || !inside(b, width, height) ||
-                    !inside(c, width, height) || !inside(d, width, height)
+                if (!isNearFrame(a, width, height) || !isNearFrame(b, width, height) ||
+                    !isNearFrame(c, width, height) || !isNearFrame(d, width, height)
                 ) continue
 
                 val corners = if (turn(a, b, c) > 0f) listOf(a, b, c, d) else listOf(a, d, c, b)
@@ -83,10 +83,26 @@ internal object IdCardBoundaryDetector {
             val weakest = support.min()
             val average = support.average().toFloat()
             if (weakest < 0.42f || average < 0.60f) continue
-            val score = weakest * 0.38f + average * 0.52f + 0.1f * candidate.priority.coerceAtMost(1f)
+
+            // Reject intersections of shadows or artwork where several edges continue past a corner.
+            var continuingEdges = 0
+            for (i in corners.indices) {
+                val from = corners[i]
+                val to = corners[(i + 1) % 4]
+                if (edgeSupport(edges, width, height, from, to, -0.20f, -0.04f) > 0.57f) continuingEdges++
+                if (edgeSupport(edges, width, height, from, to, 1.04f, 1.20f) > 0.57f) continuingEdges++
+            }
+            if (continuingEdges >= 3) continue
+            val lineConfidence = candidate.priority / (candidate.priority + 1f)
+            val score = weakest * 0.38f + average * 0.52f + 0.1f * lineConfidence - 0.055f * continuingEdges
             if (score <= bestScore) continue
 
             bestScore = score
+            // A partly visible card can outrank smaller false crops. Only return corners in the photo.
+            if (corners.any { !isInsideFrame(it, width, height) }) {
+                result = null
+                continue
+            }
             val start = corners.indices.minBy { corners[it].x + corners[it].y }
             result = List(4) { i ->
                 val point = corners[(start + i) % 4]
@@ -94,6 +110,29 @@ internal object IdCardBoundaryDetector {
             }
         }
         return result?.takeIf(::isCardQuadrilateral)
+    }
+
+    private fun smooth(pixels: IntArray, width: Int, height: Int): IntArray {
+        val filtered = pixels.copyOf()
+        val redAndBlue = 0x00ff00ff
+        val green = 0x0000ff00
+        for (y in 1 until height - 1) {
+            for (x in 1 until width - 1) {
+                val i = y * width + x
+                val above = pixels[i - width]
+                val left = pixels[i - 1]
+                val right = pixels[i + 1]
+                val below = pixels[i + width]
+                val center = pixels[i]
+                // Red and blue fit in separate 16-bit lanes during the weighted sum.
+                val redBlueSum = (above and redAndBlue) + (left and redAndBlue) + (right and redAndBlue) +
+                    (below and redAndBlue) + 4 * (center and redAndBlue)
+                val greenSum = (above and green) + (left and green) + (right and green) +
+                    (below and green) + 4 * (center and green)
+                filtered[i] = ((redBlueSum shr 3) and redAndBlue) or ((greenSum shr 3) and green)
+            }
+        }
+        return filtered
     }
 
     private fun gradients(pixels: IntArray, width: Int, height: Int): Edges {
@@ -207,20 +246,31 @@ internal object IdCardBoundaryDetector {
         )
     }
 
-    private fun edgeSupport(edges: Edges, width: Int, height: Int, first: CardPoint, second: CardPoint): Float {
+    private fun edgeSupport(
+        edges: Edges,
+        width: Int,
+        height: Int,
+        first: CardPoint,
+        second: CardPoint,
+        // The middle of each side avoids a physical card's rounded corners.
+        start: Float = 0.08f,
+        end: Float = 0.92f,
+    ): Float {
         val dx = second.x - first.x
         val dy = second.y - first.y
         val length = hypot(dx, dy)
         val nx = dy / length
         val ny = -dx / length
         val normal = ((atan2(ny.toDouble(), nx.toDouble()) * ANGLE_BINS / PI).roundToInt() + ANGLE_BINS) % ANGLE_BINS
-        val samples = (length / 3f).roundToInt().coerceIn(12, 72)
+        val samples = (length * (end - start) / 3f).roundToInt().coerceIn(6, 72)
         var sum = 0f
+        var visible = 0
         for (j in 0 until samples) {
-            // Leave some room at the ends for the rounded corners of a physical card.
-            val fraction = 0.08f + 0.84f * (j + 0.5f) / samples
+            val fraction = start + (end - start) * (j + 0.5f) / samples
             val x = first.x + dx * fraction
             val y = first.y + dy * fraction
+            if (x < 1f || y < 1f || x >= width - 1 || y >= height - 1) continue
+            visible++
             var strength = 0
             for (offset in -3..3) {
                 val sx = (x + nx * offset).roundToInt()
@@ -233,7 +283,7 @@ internal object IdCardBoundaryDetector {
             }
             if (strength > 0) sum += 0.55f + 0.45f * (strength / 53f).coerceAtMost(1f)
         }
-        return sum / samples
+        return if (visible >= samples * 0.70f) sum / visible else 0f
     }
 
     private fun angleDistance(first: Int, second: Int): Int {
@@ -245,7 +295,10 @@ internal object IdCardBoundaryDetector {
         if (abs(first.angle - second.angle) > ANGLE_BINS / 2) abs(first.distance + second.distance)
         else abs(first.distance - second.distance)
 
-    private fun inside(point: CardPoint, width: Int, height: Int): Boolean =
+    private fun isNearFrame(point: CardPoint, width: Int, height: Int): Boolean =
+        point.x in -width * 0.2f..width * 1.2f && point.y in -height * 0.2f..height * 1.2f
+
+    private fun isInsideFrame(point: CardPoint, width: Int, height: Int): Boolean =
         point.x in 1.5f..width - 1.5f && point.y in 1.5f..height - 1.5f
 
     private fun similarLengths(first: Float, second: Float): Boolean = maxOf(first, second) <= 2.3f * minOf(first, second)
