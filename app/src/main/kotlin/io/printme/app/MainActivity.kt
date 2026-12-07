@@ -234,6 +234,7 @@ class MainActivity : ComponentActivity() {
                                         onSelectCurrentPageOnly = viewModel::selectCurrentPreviewPageOnly,
                                         onUpdateOptions = viewModel::updateOptions,
                                         onOpenPrinterSelector = viewModel::openPrinterSelectorScreen,
+                                        onSwitchSmartInstall = viewModel::switchHpSmartInstall,
                                         onPrint = triggerPrint,
                                         onCancelPrint = viewModel::cancelPrint,
                                         onClearQueue = viewModel::clearPrintQueue,
@@ -258,6 +259,7 @@ class MainActivity : ComponentActivity() {
                                     onSelectPrinter = viewModel::selectPrinter,
                                     onRequestUsbPermission = viewModel::requestUsbPermission,
                                     onSelectProfileOverride = viewModel::setProfileOverride,
+                                    onSwitchSmartInstall = viewModel::switchHpSmartInstall,
                                     onOpenPrintSettings = viewModel::openAndroidPrintSettings,
                                 )
                             }
@@ -291,6 +293,7 @@ class MainActivity : ComponentActivity() {
                                             onOpenPrinterSelector = viewModel::openPrinterSelectorScreen,
                                             onRequestUsbPermission = viewModel::requestUsbPermission,
                                             onSelectProfileOverride = viewModel::setProfileOverride,
+                                            onSwitchSmartInstall = viewModel::switchHpSmartInstall,
                                             onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
                                             onPickImage = {
                                                 imagePicker.launch(
@@ -331,6 +334,7 @@ class MainActivity : ComponentActivity() {
                                             onRefreshUsb = viewModel::refreshPrinters,
                                             onOpenPrinterSelector = viewModel::openPrinterSelectorScreen,
                                             onSelectProtocol = viewModel::setMaintenanceProtocol,
+                                            onSwitchSmartInstall = viewModel::switchHpSmartInstall,
                                             onRunMaintenance = { printer, action, inkGroup ->
                                                 runWithNotifPermission {
                                                     viewModel.runMaintenance(printer, action, inkGroup)
@@ -354,6 +358,7 @@ class MainActivity : ComponentActivity() {
                                             protocolOverrides = protocolOverrides,
                                             onOpenPrinterSelector = viewModel::openPrinterSelectorScreen,
                                             onSelectProfileOverride = viewModel::setProfileOverride,
+                                            onSwitchSmartInstall = viewModel::switchHpSmartInstall,
                                             onUpdateOptions = viewModel::updateOptions,
                                             onOpenBatterySettings = viewModel::openBatteryOptimizationSettings,
                                             onOpenPrintSettings = viewModel::openAndroidPrintSettings,

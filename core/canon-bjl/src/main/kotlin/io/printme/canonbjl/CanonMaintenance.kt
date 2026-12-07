@@ -7,6 +7,7 @@ enum class MaintenanceProtocol(val id: String, val displayName: String) {
     AUTO("auto", "อัตโนมัติตามรุ่นเครื่อง"),
     IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
     BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
+    HP_PJL("hp_pjl", "HP PJL (LaserJet Pro M12a / M12w / P1102)"),
     ;
 
     companion object {
@@ -66,7 +67,7 @@ data class HardwareMaintenanceGuide(
 
 /**
  * Dual-protocol Canon maintenance command builder (`IVEC_XML` / `cmdtocanonij3` and
- * `BJL_CLASSIC` / `cmdtocanonij2`) plus Thai physical-button cheat sheets.
+ * `BJL_CLASSIC` / `cmdtocanonij2`), HP PJL status polling (`HP_PJL`), plus Thai hardware cheat sheets.
  */
 object CanonMaintenance {
     const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
@@ -74,9 +75,13 @@ object CanonMaintenance {
     private val IVEC_PIDS = setOf(0x183A, 0x1839, 0x183B)
     private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
     private val NCCE_MODEL_REGEX = Regex("G[1234]0[267]0|TS3[34]\\d\\d|TR4[56]\\d\\d", RegexOption.IGNORE_CASE)
+    private val HP_LASER_REGEX = Regex("LASERJET.*(?:M12|P1102|P1566|P1606)", RegexOption.IGNORE_CASE)
     private val BJL_CONTROL_HEADER = byteArrayOf(0x1B, 0x5B, 0x4B, 0x02, 0x00, 0x00, 0x1F)
 
     fun isUnsupportedNcceModel(detected: DetectedPrinterInfo): Boolean {
+        if (detected.profile.protocolFamily != PrinterProtocolFamily.CANON_BJRASTER3) {
+            return false
+        }
         return (detected.isNewerNcceModel && !detected.supportsBjraster3) ||
             NCCE_MODEL_REGEX.containsMatchIn(detected.modelName)
     }
@@ -85,6 +90,9 @@ object CanonMaintenance {
         action: MaintenanceAction,
         resolvedProtocol: MaintenanceProtocol,
     ): Boolean {
+        if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
+            return action == MaintenanceAction.STATUS_REFRESH
+        }
         if (resolvedProtocol == MaintenanceProtocol.IVEC_XML) {
             return action == MaintenanceAction.STATUS_REFRESH ||
                 action == MaintenanceAction.NOZZLE_CHECK ||
@@ -99,6 +107,9 @@ object CanonMaintenance {
         resolvedProtocol: MaintenanceProtocol,
     ): String? {
         if (isActionSupported(action, resolvedProtocol)) return null
+        if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
+            return "เครื่องพิมพ์ HP LaserJet Pro M12a/M12w ใช้ผงหมึกเลเซอร์ (HP 79A / CF279A) จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ HP PJL และดูคู่มือแก้ไขปัญหาด้านล่าง"
+        }
         val buttonHint = when (action) {
             MaintenanceAction.ROLLER_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 6 แทน"
             MaintenanceAction.BOTTOM_PLATE_CLEAN -> "ให้กดปุ่มหน้าเครื่องเลือกเลข 7 แทน"
@@ -115,6 +126,9 @@ object CanonMaintenance {
         modelName: String = "",
         override: MaintenanceProtocol = MaintenanceProtocol.AUTO,
     ): MaintenanceProtocol {
+        if (profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
+            return MaintenanceProtocol.HP_PJL
+        }
         if (override != MaintenanceProtocol.AUTO) return override
         return if (
             productId in IVEC_PIDS ||
@@ -134,7 +148,11 @@ object CanonMaintenance {
         jobId: String = "00000001",
     ): ByteArray {
         if (action == MaintenanceAction.STATUS_REFRESH) {
-            return IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+            return if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
+                HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
+            } else {
+                IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII)
+            }
         }
 
         val effectiveProtocol = if (resolvedProtocol == MaintenanceProtocol.AUTO) {
@@ -204,6 +222,49 @@ object CanonMaintenance {
         productId: Int = 0,
         modelName: String = "",
     ): HardwareMaintenanceGuide {
+        val isHpLaserFamily = profile == CanonModelProfile.HP_LASERJET_PRO_M12A ||
+            productId in CanonModelDetector.HP_ZJSTREAM_PRO_PIDS ||
+            HP_LASER_REGEX.containsMatchIn(modelName)
+
+        if (isHpLaserFamily) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "HP LaserJet Pro M12a / M12w (P1102 / P1566 / P1606dn) — เครื่องพิมพ์เลเซอร์ขาวดำ",
+                inkNoteThai = "หมายเหตุโทนเนอร์ HP 79A (CF279A): เครื่องรุ่นนี้ใช้ผงหมึกแห้งแบบเลเซอร์ จึงไม่มีการล้างหัวพิมพ์หรือเติมหมึกน้ำ หากงานพิมพ์เริ่มจางหรือเป็นแถบขาว ให้ถอดตลับโทนเนอร์ออกมาเขย่าซ้าย-ขวาเบาๆ 4–5 ครั้งเพื่อให้ผงหมึกกระจายตัว และใช้ผ้าแห้งเช็ดลูกยางดึงกระดาษหากดึงกระดาษลื่น",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Ready ติดนิ่ง (สีเขียว)",
+                        title = "เครื่องพร้อมพิมพ์งาน (Ready / Standby)",
+                        stepsThai = "สามารถส่งพิมพ์ PDF, รูปภาพ หรือบัตรประชาชนแบบขาวดำได้ทันที (ระบบจะส่งสตรีม ZjStream 600 DPI FastRes 1200)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Ready กระพริบ",
+                        title = "กำลังรับข้อมูล / อุ่นชุดทำความร้อน (Initializing / Printing)",
+                        stepsThai = "รอให้เครื่องพิมพ์อุ่น Fuser และดึงกระดาษจนครบ (ห้ามปิดเครื่องหรือถอดสาย USB OTG ระหว่างไฟ Ready กำลังกระพริบ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Attention กระพริบ (สีเหลือง/ส้ม)",
+                        title = "กระดาษหมด / ฝาบนเปิด / ไม่พบตลับโทนเนอร์",
+                        stepsThai = "1. ตรวจว่าใส่กระดาษ A4 ในถาดหน้าพอและดันตัวกั้นกระดาษชิดขอบ\n2. เปิดแล้วปิดฝาครอบบนให้สนิท\n3. ตรวจว่าใส่ตลับผงหมึก HP 79A (CF279A) เข้าล็อกแน่นและดึงแถบซีลส้มออกแล้ว",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ไฟ Attention + Ready ติดค้างพร้อมกัน",
+                        title = "ข้อผิดพลาดร้ายแรง / ระบบขัดข้อง (Fatal Error)",
+                        stepsThai = "ปิดสวิตช์ไฟที่ตัวเครื่อง HP ทิ้งไว้ 30 วินาที แล้วเปิดใหม่ หากยังค้างให้ตรวจชุดทำความร้อนด้านหลังหรือตลับโทนเนอร์",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "การแก้ไขกระดาษติด (Paper Jam)",
+                        title = "วิธีดึงกระดาษติดอย่างปลอดภัย",
+                        stepsThai = "เปิดฝาบนแล้วถอดตลับโทนเนอร์ HP 79A ออกก่อน จากนั้นค่อยๆ ใช้สองมือดึงกระดาษที่ติดออกตามแนวทางเดินกระดาษ — ข้อควรระวัง: ชุดทำความร้อน (Fuser) ด้านในร้อนมากหลังพิมพ์ ห้ามสัมผัสโดยตรง เสร็จแล้วใส่ตลับและปิดฝาให้สนิท",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "HP Smart Install (โหมด CD-ROM)",
+                        title = "เสียบสาย OTG แล้วเครื่องไม่ยอมพิมพ์ / เห็นเป็นไดรฟ์เสมือน",
+                        stepsThai = "เครื่องรุ่น M12a / P1102 บางล็อตเปิดฟีเจอร์ HP Smart Install (CD-ROM) มาจากโรงงาน ทำให้ครั้งแรกเห็นเป็น USB Mass Storage — หากแอปแสดงแถบ 'โหมด HP Smart Install' ให้กดปุ่ม 'สลับเป็นโหมดเครื่องพิมพ์' เพื่อสั่งสลับโหมด USB Printer Class 7 ทันที",
+                    ),
+                ),
+            )
+        }
+
         val isG2010OrLcdFamily = productId in IVEC_PIDS ||
             profile == CanonModelProfile.E3100 ||
             IVEC_MODEL_REGEX.containsMatchIn(modelName)

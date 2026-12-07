@@ -23,6 +23,7 @@ import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import io.printme.canonbjl.ScaleMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,12 +41,27 @@ class AppPrintOptionsTest {
         assertEquals(0, full.left)
         assertEquals(0, full.top)
         assertTrue("Safe bottom box must be shorter than full area to avoid ~15.5mm G2010 dead zone", safe.top + safe.height < full.height)
+
+        val hpBox = PrintOptions(paperSize = PaperSize.A4, safeBottomMargin = false).contentBoxPx(600, 4768, 6824)
+        assertEquals(4768, hpBox.width)
+        assertEquals(6824, hpBox.height)
     }
 
     @Test
-    fun g2000AndMp287DefaultSafeMarginSettings() {
+    fun g2000Mp287AndHpM12aDefaultProfileCapabilities() {
         assertTrue(CanonModelProfile.G2000_G2010.defaultSafeBottomMargin)
         assertEquals(false, CanonModelProfile.MP287.defaultSafeBottomMargin)
+
+        val hp = CanonModelProfile.HP_LASERJET_PRO_M12A
+        assertEquals(PrinterProtocolFamily.HP_ZJSTREAM_Z2, hp.protocolFamily)
+        assertFalse(hp.supportsColor)
+        assertFalse(hp.supportsQuietMode)
+        assertFalse(hp.defaultSafeBottomMargin)
+
+        val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
+        assertEquals(1, tonerBars.size)
+        assertEquals("โทนเนอร์ดำ (Toner)", tonerBars[0].labelThai)
+        assertEquals(InkVisualLevel.LOW, tonerBars[0].visualLevel)
     }
 
     @Test

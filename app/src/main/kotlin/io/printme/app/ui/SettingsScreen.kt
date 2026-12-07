@@ -34,10 +34,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -92,6 +95,7 @@ fun SettingsScreen(
     protocolOverrides: Map<String, MaintenanceProtocol>,
     onOpenPrinterSelector: () -> Unit,
     onSelectProfileOverride: (ConnectedPrinterUi, CanonModelProfile?) -> Unit,
+    onSwitchSmartInstall: (ConnectedPrinterUi) -> Unit = {},
     onUpdateOptions: ((PrintOptions) -> PrintOptions) -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenPrintSettings: () -> Unit,
@@ -104,6 +108,8 @@ fun SettingsScreen(
     var historyExpanded by remember { mutableStateOf(false) }
 
     val isGithubUpdaterEnabled = BuildConfig.SELF_UPDATE_ENABLED && AppUpdater.isSupported
+    val supportsColor = activePrinter?.effectiveProfile?.supportsColor ?: true
+    val supportsQuietMode = activePrinter?.effectiveProfile?.supportsQuietMode ?: true
     val formatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
 
     if (showDiagnostics && activePrinter != null) {
@@ -263,9 +269,10 @@ fun SettingsScreen(
                         }
                     } else {
                         val isNcce = CanonMaintenance.isUnsupportedNcceModel(activePrinter.detected)
+                        val isSmartInstall = activePrinter.isSmartInstallMode
                         val dotColor = when {
                             isNcce || jobState.latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
-                            !activePrinter.hasPermission -> PrintMeStatusColors.WarningAmber
+                            !activePrinter.hasPermission || isSmartInstall -> PrintMeStatusColors.WarningAmber
                             else -> PrintMeStatusColors.ReadyGreen
                         }
                         Row(
@@ -280,10 +287,46 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "โปรไฟล์: ${activePrinter.effectiveProfile.displayName} • เชื่อมต่อ ${printers.size} เครื่อง",
+                                    if (isSmartInstall) {
+                                        "อยู่ในโหมด HP Smart Install (CD-ROM) — กดสลับโหมดด้านล่าง"
+                                    } else {
+                                        "โปรไฟล์: ${activePrinter.effectiveProfile.displayName} • เชื่อมต่อ ${printers.size} เครื่อง"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isSmartInstall) {
+                                        PrintMeStatusColors.WarningAmber
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
+                            }
+                        }
+
+                        if (isSmartInstall) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        "เครื่อง HP LaserJet ยังแสดงเป็น USB CD-ROM (Smart Install) กดปุ่มด้านล่างเพื่อสลับเป็นโหมดเครื่องพิมพ์",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                    Button(
+                                        onClick = { onSwitchSmartInstall(activePrinter) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(Icons.Default.Usb, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("สลับเป็นโหมดเครื่องพิมพ์")
+                                    }
+                                }
                             }
                         }
                     }
@@ -358,7 +401,8 @@ fun SettingsScreen(
                         Text("โหมดสีเริ่มต้น", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
-                                selected = options.printMode.isColor,
+                                selected = options.printMode.isColor && supportsColor,
+                                enabled = supportsColor,
                                 onClick = {
                                     onUpdateOptions {
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(true, it.printMode.dpi))
@@ -367,13 +411,13 @@ fun SettingsScreen(
                                 label = { Text("สี") },
                             )
                             FilterChip(
-                                selected = !options.printMode.isColor,
+                                selected = !options.printMode.isColor || !supportsColor,
                                 onClick = {
                                     onUpdateOptions {
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(false, it.printMode.dpi))
                                     }
                                 },
-                                label = { Text("ขาวดำ") },
+                                label = { Text(if (supportsColor) "ขาวดำ" else "ขาวดำ (เลเซอร์)") },
                             )
                         }
                     }
@@ -388,7 +432,7 @@ fun SettingsScreen(
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 300))
                                     }
                                 },
-                                label = { Text("เร็ว 300 DPI") },
+                                label = { Text(if (supportsColor) "เร็ว 300 DPI" else "ประหยัดผงหมึก (EconoMode)") },
                             )
                             FilterChip(
                                 selected = options.printMode.dpi >= 600,
@@ -397,30 +441,32 @@ fun SettingsScreen(
                                         it.copy(printMode = PrintJobCalculator.resolvePrintMode(it.printMode.isColor, 600))
                                     }
                                 },
-                                label = { Text("คมชัด 600 DPI") },
+                                label = { Text(if (supportsColor) "คมชัด 600 DPI" else "คมชัด (FastRes 1200)") },
                             )
                         }
                     }
 
                     HorizontalDivider()
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("พิมพ์เงียบ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "ลดเสียงกลไกเครื่องพิมพ์ (เหมาะกับตอนกลางคืน)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (supportsQuietMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("พิมพ์เงียบ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "ลดเสียงกลไกเครื่องพิมพ์ (เหมาะกับตอนกลางคืน)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = options.quietMode,
+                                onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
                             )
                         }
-                        Switch(
-                            checked = options.quietMode,
-                            onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
-                        )
                     }
 
                     Row(

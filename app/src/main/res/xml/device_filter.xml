@@ -2,6 +2,12 @@
 <resources>
     <!-- Canon Inc. (0x04A9 = 1193) -->
     <usb-device vendor-id="1193" />
+    <!-- HP LaserJet Pro ZjStream models (0x03F0 = 1008; also matches Smart Install CD-ROM mode) -->
+    <!-- M12a (0x942A = 37930), M12w (0x952A = 38186), P1102 (0x002A = 42), P1102w (0x032A = 810) -->
+    <usb-device vendor-id="1008" product-id="37930" />
+    <usb-device vendor-id="1008" product-id="38186" />
+    <usb-device vendor-id="1008" product-id="42" />
+    <usb-device vendor-id="1008" product-id="810" />
     <!-- Generic USB Printer Class (Class 7, Subclass 1) -->
     <usb-device class="7" subclass="1" />
 </resources>

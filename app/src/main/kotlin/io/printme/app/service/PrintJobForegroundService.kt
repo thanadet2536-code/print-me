@@ -39,6 +39,7 @@ import io.printme.canonbjl.MaintenanceProtocol
 import io.printme.canonbjl.PaperSize
 import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import io.printme.canonbjl.ScaleMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -637,6 +638,24 @@ class PrintJobForegroundService : Service() {
                     return@withSession
                 }
 
+                if (CanonUsbTransport.isHpSmartInstallDevice(device)) {
+                    val err = "เครื่อง HP LaserJet อยู่ในโหมด Smart Install (CD-ROM) — กรุณากด 'สลับเป็นโหมดเครื่องพิมพ์' ในหน้าหลักก่อนสั่งพิมพ์"
+                    prefs.recordPrintHistory(
+                        PrintHistoryRecord(
+                            timestampMs = System.currentTimeMillis(),
+                            title = job.source.displayName,
+                            printerName = printerName,
+                            pagesInfo = "${job.options.paperSize.id.uppercase()} • ${job.options.copies} ชุด",
+                            success = false,
+                        ),
+                    )
+                    PrintJobStateHolder.update {
+                        it.copy(isRunning = false, activeJobId = null, errorMessage = err)
+                    }
+                    postAlertNotification("ต้องสลับโหมดเครื่องพิมพ์ HP", err)
+                    return@withSession
+                }
+
                 var (detected, _) = CanonUsbTransport.probePrinterInfo(this, device)
                 if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
                     val err = "เครื่องรุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับการพิมพ์แบบ BJRaster3 ในเวอร์ชันนี้"
@@ -658,7 +677,7 @@ class PrintJobForegroundService : Service() {
 
                 var transport: CanonUsbTransport? = null
                 try {
-                    val openedTransport = CanonUsbTransport.open(this, device)
+                    val openedTransport = CanonUsbTransport.open(this, device, job.profile.protocolFamily)
                     transport = openedTransport
 
                     if (detected.rawDeviceId.isEmpty()) {
@@ -735,7 +754,11 @@ class PrintJobForegroundService : Service() {
                         out = out,
                         profile = job.profile,
                         options = job.options,
-                        onSync = { stage -> openedTransport.awaitSync(stage) },
+                        onSync = if (job.profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3) {
+                            { stage -> openedTransport.awaitSync(stage) }
+                        } else {
+                            null
+                        },
                         onProgress = { cur, total, msg ->
                             if (total > 0) lastTotalPages = total
                             renewWakeLock()
@@ -909,6 +932,27 @@ class PrintJobForegroundService : Service() {
                     return@withSession
                 }
 
+                if (CanonUsbTransport.isHpSmartInstallDevice(device)) {
+                    val err = "เครื่อง HP LaserJet อยู่ในโหมด Smart Install (CD-ROM) — กรุณากด 'สลับเป็นโหมดเครื่องพิมพ์' ในหน้าหลักก่อน"
+                    prefs.recordMaintenance(
+                        MaintenanceRecord(
+                            timestampMs = System.currentTimeMillis(),
+                            printerName = printerName,
+                            actionId = job.action.id,
+                            actionTitle = job.action.displayName,
+                            protocolUsed = protocolLabel,
+                            success = false,
+                            verified = false,
+                        ),
+                        isDeepClean = isDeepClean,
+                    )
+                    PrintJobStateHolder.update {
+                        it.copy(isRunning = false, activeJobId = null, errorMessage = err)
+                    }
+                    postAlertNotification("ต้องสลับโหมดเครื่องพิมพ์ HP", err)
+                    return@withSession
+                }
+
                 var (detected, _) = CanonUsbTransport.probePrinterInfo(this, device)
                 if (CanonMaintenance.isUnsupportedNcceModel(detected)) {
                     val err = "เครื่องรุ่นนี้ (${detected.modelName}) ใช้โปรโตคอล NCCe รุ่นใหม่ ซึ่งยังไม่รองรับคำสั่งบำรุงรักษาผ่าน USB ในเวอร์ชันนี้"
@@ -933,7 +977,7 @@ class PrintJobForegroundService : Service() {
 
                 var transport: CanonUsbTransport? = null
                 try {
-                    transport = CanonUsbTransport.open(this, device)
+                    transport = CanonUsbTransport.open(this, device, job.profile.protocolFamily)
                     if (detected.rawDeviceId.isEmpty()) {
                         val rawDevId = try {
                             transport.readDeviceId()

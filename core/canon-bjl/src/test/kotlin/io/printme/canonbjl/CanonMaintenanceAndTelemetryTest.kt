@@ -427,4 +427,64 @@ class CanonMaintenanceAndTelemetryTest {
         assertEquals(InkGroup.ALL, InkGroup.fromId(null))
         assertEquals(MaintenanceAction.STATUS_REFRESH, MaintenanceAction.fromId(null))
     }
+
+    @Test
+    fun hpLaserJetProUsesHpPjlGatesInkjetCommandsAndProvidesGuide() {
+        val detected = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x942A,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet Professional M12a;CMD:ZJS,PJL,ACL,HTTP;",
+        )
+        assertFalse(CanonMaintenance.isUnsupportedNcceModel(detected))
+
+        assertEquals(
+            MaintenanceProtocol.HP_PJL,
+            CanonMaintenance.resolveProtocol(
+                profile = CanonModelProfile.HP_LASERJET_PRO_M12A,
+                productId = 0x942A,
+                modelName = detected.modelName,
+                override = MaintenanceProtocol.BJL_CLASSIC,
+            ),
+        )
+
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.HP_PJL))
+        assertNull(CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.HP_PJL))
+        val statusPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.STATUS_REFRESH,
+            resolvedProtocol = MaintenanceProtocol.HP_PJL,
+        )
+        assertArrayEquals(HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII), statusPayload)
+
+        val unsupportedForHp = listOf(
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )
+        for (action in unsupportedForHp) {
+            assertFalse(CanonMaintenance.isActionSupported(action, MaintenanceProtocol.HP_PJL))
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.HP_PJL)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("79A"))
+            try {
+                CanonMaintenance.buildPayload(action = action, resolvedProtocol = MaintenanceProtocol.HP_PJL)
+                fail("Expected IllegalArgumentException for $action on HP_PJL")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val guide = CanonMaintenance.guideFor(
+            profile = CanonModelProfile.HP_LASERJET_PRO_M12A,
+            productId = 0x942A,
+            modelName = "HP LaserJet Professional M12a",
+        )
+        assertTrue(guide.familyTitle.contains("M12a"))
+        assertTrue(guide.inkNoteThai.contains("CF279A"))
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("Smart Install") })
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("Paper Jam") })
+    }
 }

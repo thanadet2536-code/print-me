@@ -106,7 +106,7 @@ private fun InkChannelBarItem(
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val channelBaseColor = when (bar.channelCode.uppercase()) {
-        "BK", "PGBK", "PBK", "K" -> if (isDark) Color(0xFFE2E8F0) else Color(0xFF1F2937)
+        "BK", "PGBK", "PBK", "K", "TONER" -> if (isDark) Color(0xFFE2E8F0) else Color(0xFF1F2937)
         "C" -> Color(0xFF0284C7)
         "M" -> Color(0xFFDB2777)
         "Y" -> Color(0xFFCA8A04)

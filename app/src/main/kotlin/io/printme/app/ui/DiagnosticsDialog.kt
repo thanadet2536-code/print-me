@@ -43,9 +43,11 @@ fun DiagnosticsDialog(
         appendLine("USB Permission: ${printer.hasPermission}")
         appendLine("Matched By: ${printer.detected.matchedBy}")
         appendLine("Effective Profile: ${printer.effectiveProfile.id} (${printer.effectiveProfile.displayName})")
+        appendLine("Protocol Family: ${printer.effectiveProfile.protocolFamily}")
         appendLine("Maintenance Protocol: ${resolvedProtocol.id} (${resolvedProtocol.displayName}) [override=${protocolOverride.id}]")
         appendLine("CMD: ${printer.detected.commands.joinToString(", ").ifEmpty { "(none)" }}")
-        appendLine("Supports BJRaster3: ${printer.detected.supportsBjraster3}, NCCe flag: ${printer.detected.isNewerNcceModel}")
+        appendLine("Supports BJRaster3: ${printer.detected.supportsBjraster3}, ZjStream: ${printer.detected.supportsZjStream}, NCCe flag: ${printer.detected.isNewerNcceModel}")
+        appendLine("Smart Install CD-ROM Mode: ${printer.isSmartInstallMode}")
         appendLine("Raw IEEE-1284 Device ID:")
         appendLine(printer.detected.rawDeviceId.ifEmpty { "(ยังไม่อ่านได้ / ต้องกดอนุญาต USB ก่อน)" })
         appendLine("USB Interfaces:")
@@ -54,7 +56,7 @@ fun DiagnosticsDialog(
         }
         appendLine("--- Latest Printer Status / Telemetry ---")
         if (latestStatus == null) {
-            appendLine("(ยังไม่มีข้อมูลสถานะล่าสุด — กด 'อ่านสถานะ / ระดับหมึกสด' ในศูนย์บำรุงรักษา)")
+            appendLine("(ยังไม่มีข้อมูลสถานะล่าสุด — กด 'อ่านสถานะ' ในศูนย์บำรุงรักษา)")
         } else {
             appendLine("Human Message: ${latestStatus.humanMessage}")
             appendLine("Support Code: ${latestStatus.supportCode ?: "(none)"}")
@@ -65,17 +67,17 @@ fun DiagnosticsDialog(
             } else {
                 latestStatus.inkStatuses.entries.joinToString(", ") { "${it.key}=${it.value}" }
             }
-            appendLine("Ink Telemetry: $inkSummary")
-            appendLine("Ink Low/Out: ${latestStatus.isInkLowOrOut}, Absorber Warning: ${latestStatus.isAbsorberWarning}")
+            appendLine("Ink / Toner Telemetry: $inkSummary")
+            appendLine("Low/Out Flag: ${latestStatus.isInkLowOrOut}, Absorber Warning: ${latestStatus.isAbsorberWarning}")
             latestStatus.recoveryHint?.let { appendLine("Recovery Hint: $it") }
             if (latestStatus.rawXml.isNotBlank()) {
-                val xmlSnippet = if (latestStatus.rawXml.length > 600) {
+                val snippet = if (latestStatus.rawXml.length > 600) {
                     latestStatus.rawXml.take(600) + "... (${latestStatus.rawXml.length} chars)"
                 } else {
                     latestStatus.rawXml
                 }
-                appendLine("Raw IVEC XML:")
-                appendLine(xmlSnippet)
+                appendLine("Raw PJL / IVEC Status:")
+                appendLine(snippet)
             }
         }
     }

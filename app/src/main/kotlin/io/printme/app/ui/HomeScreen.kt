@@ -99,6 +99,7 @@ fun HomeScreen(
     onOpenPrinterSelector: () -> Unit = {},
     onRequestUsbPermission: (ConnectedPrinterUi) -> Unit,
     @Suppress("UNUSED_PARAMETER") onSelectProfileOverride: (ConnectedPrinterUi, CanonModelProfile?) -> Unit = { _, _ -> },
+    onSwitchSmartInstall: (ConnectedPrinterUi) -> Unit = {},
     onPickPdf: () -> Unit,
     onPickImage: () -> Unit,
     onOpenIdCard: () -> Unit,
@@ -183,6 +184,7 @@ fun HomeScreen(
                     onOpenPrinterSelector = onOpenPrinterSelector,
                     onOpenMaintenance = onOpenMaintenance,
                     onRequestPermission = { onRequestUsbPermission(activePrinter) },
+                    onSwitchSmartInstall = { onSwitchSmartInstall(activePrinter) },
                 )
             }
 
@@ -779,21 +781,26 @@ private fun CompactActivePrinterCard(
     onOpenPrinterSelector: () -> Unit,
     onOpenMaintenance: () -> Unit,
     onRequestPermission: () -> Unit,
+    onSwitchSmartInstall: () -> Unit = {},
 ) {
     val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(printer.detected)
+    val isSmartInstall = printer.isSmartInstallMode
+    val isMonoPrinter = !printer.effectiveProfile.supportsColor
     val latestStatus = jobState.latestStatus
 
     val statusColor = when {
         isNcceUnsupported || latestStatus?.isError == true -> PrintMeStatusColors.ErrorRed
-        !printer.hasPermission -> PrintMeStatusColors.WarningAmber
+        !printer.hasPermission || isSmartInstall -> PrintMeStatusColors.WarningAmber
         else -> PrintMeStatusColors.ReadyGreen
     }
 
     val statusText = when {
         isNcceUnsupported -> "ยังไม่รองรับในเวอร์ชันนี้"
         !printer.hasPermission -> "รออนุญาต USB"
+        isSmartInstall -> "อยู่ในโหมด HP Smart Install (CD-ROM)"
         latestStatus?.isError == true -> latestStatus.humanMessage
         latestStatus != null && latestStatus.humanMessage.isNotBlank() -> latestStatus.humanMessage
+        isMonoPrinter -> "เชื่อมต่อ USB • เลเซอร์ขาวดำพร้อมพิมพ์"
         else -> "เชื่อมต่อ USB • พร้อมพิมพ์"
     }
 
@@ -801,8 +808,12 @@ private fun CompactActivePrinterCard(
         latestStatus?.isAbsorberWarning == true ->
             "ซับหมึกใกล้เต็ม/เต็ม — แตะเพื่อดูวิธีดูแล"
         latestStatus?.isInkLowOrOut == true ->
-            "หมึกบางสีใกล้หมด — แตะเพื่อตรวจเช็ก"
-        deepCleanRestRemainingSec > 0L -> {
+            if (isMonoPrinter) {
+                "ผงหมึกโทนเนอร์ใกล้หมด/ไม่พบตลับ — แตะเพื่อตรวจเช็ก"
+            } else {
+                "หมึกบางสีใกล้หมด — แตะเพื่อตรวจเช็ก"
+            }
+        printer.effectiveProfile.supportsQuietMode && deepCleanRestRemainingSec > 0L -> {
             val mins = deepCleanRestRemainingSec / 60L
             val secs = deepCleanRestRemainingSec % 60L
             String.format(Locale.US, "พักหัวพิมพ์หลัง Deep Clean (%02d:%02d นาที)", mins, secs)
@@ -855,6 +866,32 @@ private fun CompactActivePrinterCard(
                     Spacer(Modifier.width(8.dp))
                     Text("อนุญาตเชื่อมต่อ USB")
                 }
+            } else if (isSmartInstall) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "เครื่อง HP LaserJet อยู่ในโหมด HP Smart Install (จำลองเป็น CD-ROM) จึงยังรับงานพิมพ์ไม่ได้ กรุณากดปุ่มด้านล่างเพื่อสลับเป็นโหมดเครื่องพิมพ์",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Button(
+                            onClick = onSwitchSmartInstall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Default.Usb, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("สลับเป็นโหมดเครื่องพิมพ์")
+                        }
+                    }
+                }
             }
 
             if (isNcceUnsupported) {
@@ -872,8 +909,12 @@ private fun CompactActivePrinterCard(
             }
 
             val inkMap = latestStatus?.inkStatuses.orEmpty()
-            val canProbe = printer.hasPermission && !isNcceUnsupported && !jobState.isRunning && !isProbingStatus
-            if (inkMap.isNotEmpty()) {
+            val canProbe = printer.hasPermission &&
+                !isSmartInstall &&
+                !isNcceUnsupported &&
+                !jobState.isRunning &&
+                !isProbingStatus
+            if (!isSmartInstall && inkMap.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -889,7 +930,7 @@ private fun CompactActivePrinterCard(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                "ระดับหมึก",
+                                if (isMonoPrinter) "สถานะผงหมึกโทนเนอร์" else "ระดับหมึก",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -906,7 +947,7 @@ private fun CompactActivePrinterCard(
                                 } else {
                                     Icon(
                                         Icons.Default.Refresh,
-                                        contentDescription = "อ่านหมึกอีกครั้ง",
+                                        contentDescription = "อ่านสถานะอีกครั้ง",
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -915,7 +956,7 @@ private fun CompactActivePrinterCard(
                         InkLevelBars(inkStatuses = inkMap, compact = true)
                     }
                 }
-            } else if (printer.hasPermission && !isNcceUnsupported) {
+            } else if (printer.hasPermission && !isSmartInstall && !isNcceUnsupported) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -929,7 +970,7 @@ private fun CompactActivePrinterCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "ยังไม่อ่านระดับหมึก",
+                            text = if (isMonoPrinter) "ยังไม่อ่านสถานะเครื่อง / โทนเนอร์" else "ยังไม่อ่านระดับหมึก",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -945,7 +986,7 @@ private fun CompactActivePrinterCard(
                                 Spacer(Modifier.width(6.dp))
                                 Text("กำลังอ่าน...")
                             } else {
-                                Text("อ่านหมึก")
+                                Text(if (isMonoPrinter) "อ่านสถานะ" else "อ่านหมึก")
                             }
                         }
                     }

@@ -54,4 +54,46 @@ class CanonModelDetectorTest {
         )
         assertTrue(detected.isNewerNcceModel)
     }
+
+    @Test
+    fun detectsHpLaserJetProM12aAndZjStreamSiblings() {
+        val m12aWithDevId = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x942A,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet Professional M12a;CMD:ZJS,PJL,ACL,HTTP;CLS:PRINTER;DES:HP LaserJet Professional M12a;FWVER:20090924;",
+        )
+        assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, m12aWithDevId.profile)
+        assertEquals(PrinterProtocolFamily.HP_ZJSTREAM_Z2, m12aWithDevId.profile.protocolFamily)
+        assertFalse(m12aWithDevId.profile.supportsColor)
+        assertFalse(m12aWithDevId.profile.supportsQuietMode)
+        assertFalse(m12aWithDevId.profile.defaultSafeBottomMargin)
+        assertFalse(m12aWithDevId.isNewerNcceModel)
+        assertFalse(m12aWithDevId.supportsBjraster3)
+        assertTrue(m12aWithDevId.supportsZjStream)
+        assertEquals("HP LaserJet Professional M12a", m12aWithDevId.modelName)
+
+        for (pid in listOf(0x942A, 0x952A, 0x002A, 0x032A)) {
+            val byPid = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.HP_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, byPid.profile)
+            assertEquals("HP", byPid.manufacturer)
+        }
+
+        val p1566 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x9999,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet Pro P1566;CMD:ACL;CLS:PRINTER;",
+        )
+        assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, p1566.profile)
+
+        val p1606dn = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x9998,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet Professional P1606dn;CMD:ACL;CLS:PRINTER;",
+        )
+        assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, p1606dn.profile)
+    }
 }

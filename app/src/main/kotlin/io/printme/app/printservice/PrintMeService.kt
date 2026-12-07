@@ -29,8 +29,10 @@ import io.printme.app.usb.UsbSessionLock
 import io.printme.canonbjl.CanonMaintenance
 import io.printme.canonbjl.CanonModelDetector
 import io.printme.canonbjl.PaperSize
+import io.printme.canonbjl.PrintJobCalculator
 import io.printme.canonbjl.PrintMode
 import io.printme.canonbjl.PrintOptions
+import io.printme.canonbjl.PrinterProtocolFamily
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,7 +87,7 @@ class PrintMeService : PrintService() {
         }
 
         if (targetIdentity == null) {
-            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+            printJob.fail("ไม่พบเครื่องพิมพ์ USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
             return
         }
 
@@ -101,7 +103,16 @@ class PrintMeService : PrintService() {
                 pipeFd.close()
             } catch (_: Exception) {
             }
-            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+            printJob.fail("ไม่พบเครื่องพิมพ์ USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+            return
+        }
+
+        if (CanonUsbTransport.isHpSmartInstallDevice(preflightDevice)) {
+            try {
+                pipeFd.close()
+            } catch (_: Exception) {
+            }
+            printJob.block("เครื่อง HP LaserJet อยู่ในโหมด Smart Install — กรุณาเปิดแอป PrintMe เพื่อสลับเป็นโหมดเครื่องพิมพ์ก่อน")
             return
         }
 
@@ -132,12 +143,6 @@ class PrintMeService : PrintService() {
         val dpiId = attrs.resolution?.id
         val want600 = dpiId != "300"
         val wantColor = attrs.colorMode != PrintAttributes.COLOR_MODE_MONOCHROME
-        val printMode = when {
-            wantColor && want600 -> PrintMode.STANDARD_600_COLOR
-            wantColor && !want600 -> PrintMode.FAST_300_COLOR
-            !wantColor && want600 -> PrintMode.STANDARD_600_MONO
-            else -> PrintMode.FAST_300_MONO
-        }
         val hasExplicitSafeOpt = printJob.hasAdvancedOption(PrintOptionsActivity.OPT_SAFE_MARGIN)
         val explicitSafeOpt = if (hasExplicitSafeOpt) {
             printJob.getAdvancedIntOption(PrintOptionsActivity.OPT_SAFE_MARGIN) != 0
@@ -163,7 +168,13 @@ class PrintMeService : PrintService() {
                     val device = CanonUsbTransport.resolveTargetDevice(this@PrintMeService, targetIdentity)
                     if (device == null) {
                         mainHandler.post {
-                            printJob.fail("ไม่พบเครื่องพิมพ์ Canon USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+                            printJob.fail("ไม่พบเครื่องพิมพ์ USB เป้าหมาย — กรุณาเสียบสาย USB OTG แล้วลองใหม่")
+                        }
+                        return@withSession
+                    }
+                    if (CanonUsbTransport.isHpSmartInstallDevice(device)) {
+                        mainHandler.post {
+                            printJob.block("เครื่อง HP LaserJet อยู่ในโหมด Smart Install — กรุณาเปิดแอป PrintMe เพื่อสลับเป็นโหมดเครื่องพิมพ์ก่อน")
                         }
                         return@withSession
                     }
@@ -184,7 +195,11 @@ class PrintMeService : PrintService() {
 
                     var transport: CanonUsbTransport? = null
                     try {
-                        val openedTransport = CanonUsbTransport.open(this@PrintMeService, device)
+                        val openedTransport = CanonUsbTransport.open(
+                            this@PrintMeService,
+                            device,
+                            preflightProfile.protocolFamily,
+                        )
                         transport = openedTransport
 
                         if (detected.rawDeviceId.isEmpty()) {
@@ -220,12 +235,16 @@ class PrintMeService : PrintService() {
                         } else {
                             prefs.getSafeBottomMarginForDevice(devKey, profile.defaultSafeBottomMargin)
                         }
+                        val effectiveMode = PrintJobCalculator.resolvePrintMode(
+                            isColor = wantColor && profile.supportsColor,
+                            dpi = if (want600) 600 else 300,
+                        )
                         val options = PrintOptions(
                             paperSize = paper,
-                            printMode = printMode,
+                            printMode = effectiveMode,
                             copies = printJob.info.copies.coerceIn(1, 99),
                             safeBottomMargin = safeMargin,
-                            quietMode = prefs.getQuietMode(),
+                            quietMode = if (profile.supportsQuietMode) prefs.getQuietMode() else false,
                         )
 
                         openedTransport.onStatus = { status ->
@@ -256,7 +275,11 @@ class PrintMeService : PrintService() {
                                 out = out,
                                 profile = profile,
                                 options = options,
-                                onSync = { stage -> openedTransport.awaitSync(stage) },
+                                onSync = if (profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3) {
+                                    { stage -> openedTransport.awaitSync(stage) }
+                                } else {
+                                    null
+                                },
                                 onProgress = { cur, total, _ ->
                                     if (total > 0) lastTotalPages = total
                                     try {
@@ -456,28 +479,43 @@ class PrintMeService : PrintService() {
             )
             val devKey = "${dev.vendorId}_${dev.productId}_${detected.serial.ifBlank { "noserial" }}"
             val profile = prefs.getProfileOverride(devKey) ?: detected.profile
+            val isSmartInstall = CanonUsbTransport.isHpSmartInstallDevice(dev)
 
-            val caps = PrinterCapabilitiesInfo.Builder(printerId)
+            val capsBuilder = PrinterCapabilitiesInfo.Builder(printerId)
                 .addMediaSize(PrintAttributes.MediaSize.ISO_A4, true)
                 .addMediaSize(PrintAttributes.MediaSize.NA_LETTER, false)
                 .addMediaSize(PrintAttributes.MediaSize.NA_INDEX_4X6, false)
-                .addResolution(PrintAttributes.Resolution("300", "300 DPI (เร็ว)", 300, 300), false)
-                .addResolution(PrintAttributes.Resolution("600", "600 DPI (คมชัด)", 600, 600), true)
-                .setColorModes(
-                    PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
-                    PrintAttributes.COLOR_MODE_COLOR,
-                )
-                .setMinMargins(PrintAttributes.Margins(139, 125, 139, 208))
-                .build()
+
+            if (!profile.supportsColor) {
+                capsBuilder
+                    .addResolution(PrintAttributes.Resolution("300", "ประหยัดผงหมึก (EconoMode)", 300, 300), false)
+                    .addResolution(PrintAttributes.Resolution("600", "600 DPI (FastRes 1200)", 600, 600), true)
+                    .setColorModes(
+                        PrintAttributes.COLOR_MODE_MONOCHROME,
+                        PrintAttributes.COLOR_MODE_MONOCHROME,
+                    )
+                    .setMinMargins(PrintAttributes.Margins(157, 157, 157, 157))
+            } else {
+                capsBuilder
+                    .addResolution(PrintAttributes.Resolution("300", "300 DPI (เร็ว)", 300, 300), false)
+                    .addResolution(PrintAttributes.Resolution("600", "600 DPI (คมชัด)", 600, 600), true)
+                    .setColorModes(
+                        PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
+                        PrintAttributes.COLOR_MODE_COLOR,
+                    )
+                    .setMinMargins(PrintAttributes.Margins(139, 125, 139, 208))
+            }
+            val caps = capsBuilder.build()
 
             val hasPerm = CanonUsbTransport.usbManager(this@PrintMeService).hasPermission(dev)
             val isNcceUnsupported = CanonMaintenance.isUnsupportedNcceModel(detected)
-            val status = if (hasPerm && !isNcceUnsupported) {
+            val status = if (hasPerm && !isNcceUnsupported && !isSmartInstall) {
                 PrinterInfo.STATUS_IDLE
             } else {
                 PrinterInfo.STATUS_UNAVAILABLE
             }
             val desc = when {
+                isSmartInstall -> "อยู่ในโหมด HP Smart Install (เปิดแอป PrintMe เพื่อสลับเป็นโหมดเครื่องพิมพ์)"
                 isNcceUnsupported -> "รุ่น NCCe ยังไม่รองรับในเวอร์ชันนี้"
                 hasPerm -> "USB • ${profile.displayName}"
                 else -> "ยังไม่ได้อนุญาต USB (เปิดแอป PrintMe เพื่ออนุญาต)"
