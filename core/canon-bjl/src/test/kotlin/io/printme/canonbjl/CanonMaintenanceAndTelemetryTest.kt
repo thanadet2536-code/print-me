@@ -35,12 +35,24 @@ class CanonMaintenanceAndTelemetryTest {
             CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x1795, modelName = "G2000 series"),
         )
         assertEquals(
+            MaintenanceProtocol.BJL_CLASSIC,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x1794, modelName = "G3000 series"),
+        )
+        assertEquals(
             MaintenanceProtocol.IVEC_XML,
             CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x183A, modelName = "G2010 series"),
         )
         assertEquals(
             MaintenanceProtocol.IVEC_XML,
             CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x1839, modelName = "G1010 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0x183B, modelName = "G3010 series"),
+        )
+        assertEquals(
+            MaintenanceProtocol.IVEC_XML_V2,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.CANON_PIXMA_G3020_NCCE, productId = 0x18BF, modelName = "G3020 series"),
         )
         assertEquals(
             MaintenanceProtocol.IVEC_XML,
@@ -183,12 +195,13 @@ class CanonMaintenanceAndTelemetryTest {
     }
 
     @Test
-    fun ncceModelsAreFlaggedUnsupportedAndNotMatchedAsIvecXml() {
+    fun ncceModelsAreUnlockedWithIvecXmlV2WhileUnknownUrfNcceAndManualBjr3StayGuarded() {
         fun detectedWith(
             modelName: String,
             isNewerNcceModel: Boolean = false,
             supportsBjraster3: Boolean = true,
             productId: Int = 0,
+            profile: CanonModelProfile = CanonModelProfile.G2000_G2010,
         ) = DetectedPrinterInfo(
             vendorId = CanonModelDetector.CANON_VENDOR_ID,
             productId = productId,
@@ -197,20 +210,33 @@ class CanonMaintenanceAndTelemetryTest {
             modelName = modelName,
             commands = emptyList(),
             serial = "SER123",
-            profile = CanonModelProfile.G2000_G2010,
+            profile = profile,
             matchedBy = "test",
             isNewerNcceModel = isNewerNcceModel,
             supportsBjraster3 = supportsBjraster3,
         )
 
-        for (ncceModel in listOf("Canon G2020", "G3020 series", "Canon TS3400")) {
-            val info = detectedWith(modelName = ncceModel)
-            assertTrue("Expected $ncceModel to be flagged unsupported NCCe", CanonMaintenance.isUnsupportedNcceModel(info))
-            assertEquals(
-                "Expected $ncceModel NOT to match IVEC_XML",
-                MaintenanceProtocol.BJL_CLASSIC,
-                CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0, modelName = ncceModel),
+        for ((pid, ncceModel) in listOf(
+            0x18BD to "Canon G2020",
+            0x18BF to "G3020 series",
+            0x18B7 to "Canon TS3400",
+        )) {
+            val detected = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.CANON_VENDOR_ID,
+                productId = pid,
+                deviceId = "MFG:Canon;MDL:$ncceModel;CMD:NCCe,IVEC;",
             )
+            assertEquals(CanonModelProfile.CANON_PIXMA_G3020_NCCE, detected.profile)
+            assertFalse("Expected $ncceModel to be unlocked", CanonMaintenance.isUnsupportedNcceModel(detected))
+            assertNull(CanonMaintenance.unsupportedModelReasonThai(detected))
+            assertEquals(
+                "Expected $ncceModel to resolve to IVEC_XML_V2",
+                MaintenanceProtocol.IVEC_XML_V2,
+                CanonMaintenance.resolveProtocol(detected.profile, productId = pid, modelName = detected.modelName),
+            )
+
+            val forcedBjr3 = detectedWith(modelName = ncceModel, productId = pid, profile = CanonModelProfile.G2000_G2010)
+            assertTrue("Forcing BJRaster3 profile onto $ncceModel must stay blocked", CanonMaintenance.isUnsupportedNcceModel(forcedBjr3))
         }
 
         val cmdNcceOnly = CanonModelDetector.detect(
@@ -221,6 +247,7 @@ class CanonMaintenanceAndTelemetryTest {
         assertTrue(cmdNcceOnly.isNewerNcceModel)
         assertFalse(cmdNcceOnly.supportsBjraster3)
         assertTrue(CanonMaintenance.isUnsupportedNcceModel(cmdNcceOnly))
+        assertNotNull(CanonMaintenance.unsupportedModelReasonThai(cmdNcceOnly))
 
         val explicitFlagNcce = detectedWith(
             modelName = "Canon PIXMA Custom",
@@ -229,7 +256,7 @@ class CanonMaintenanceAndTelemetryTest {
         )
         assertTrue(CanonMaintenance.isUnsupportedNcceModel(explicitFlagNcce))
 
-        for ((ivecModel, pid) in listOf("Canon G2010" to 0x183A, "Canon G1010" to 0x1839, "Canon G3010" to 0)) {
+        for ((ivecModel, pid) in listOf("Canon G2010" to 0x183A, "Canon G1010" to 0x1839, "Canon G3010" to 0x183B)) {
             val info = detectedWith(modelName = ivecModel, productId = pid)
             assertFalse("Expected $ivecModel to be supported", CanonMaintenance.isUnsupportedNcceModel(info))
             assertEquals(
@@ -238,6 +265,95 @@ class CanonMaintenanceAndTelemetryTest {
                 CanonMaintenance.resolveProtocol(CanonModelProfile.G2000_G2010, productId = 0, modelName = ivecModel),
             )
         }
+    }
+
+    @Test
+    fun ivecXmlV2BuildsUnpaddedPayloadsWithJobId2AndSupportsRollerAndPlatenClean() {
+        for (supported in listOf(
+            MaintenanceAction.STATUS_REFRESH,
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+        )) {
+            assertTrue(CanonMaintenance.isActionSupported(supported, MaintenanceProtocol.IVEC_XML_V2))
+            assertNull(CanonMaintenance.unsupportedActionReasonThai(supported, MaintenanceProtocol.IVEC_XML_V2))
+        }
+        for (unsupported in listOf(MaintenanceAction.QUIET_MODE_ON, MaintenanceAction.QUIET_MODE_OFF)) {
+            assertFalse(CanonMaintenance.isActionSupported(unsupported, MaintenanceProtocol.IVEC_XML_V2))
+            assertNotNull(CanonMaintenance.unsupportedActionReasonThai(unsupported, MaintenanceProtocol.IVEC_XML_V2))
+            try {
+                CanonMaintenance.buildPayload(action = unsupported, resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2)
+                fail("Expected IllegalArgumentException for $unsupported on IVEC_XML_V2")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val statusPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.STATUS_REFRESH,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+        )
+        assertArrayEquals(IvecCommands.GET_STATUS.toByteArray(Charsets.US_ASCII), statusPayload)
+
+        val nozzleBytes = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.NOZZLE_CHECK,
+            resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+        )
+        assertFalse("IVEC_XML_V2 must NOT emit NUL padding", nozzleBytes.any { it == 0x00.toByte() })
+        val nozzleStr = String(nozzleBytes, Charsets.UTF_8)
+        assertTrue(nozzleStr.contains("<vcn:host_environment>linux</vcn:host_environment>"))
+        assertTrue(nozzleStr.contains("<ivec:operation>SetJobConfiguration</ivec:operation>"))
+        assertTrue(nozzleStr.contains("<ivec:jobID>00000002</ivec:jobID>"))
+        assertTrue(nozzleStr.contains("<ivec:operation>TestPrint</ivec:operation>"))
+        assertTrue(nozzleStr.contains("<ivec:type>nozzle_check</ivec:type>"))
+        assertTrue(nozzleStr.contains("<ivec:operation>EndJob</ivec:operation>"))
+
+        val deepColorStr = String(
+            CanonMaintenance.buildPayload(
+                action = MaintenanceAction.CLEAN_DEEP,
+                inkGroup = InkGroup.COLOR,
+                resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+            ),
+            Charsets.UTF_8,
+        )
+        assertTrue(deepColorStr.contains("<ivec:operation>Cleaning</ivec:operation>"))
+        assertTrue(deepColorStr.contains("<ivec:type>deep</ivec:type>"))
+        assertTrue("Deep cleaning COLOR should coerce to all on G3020", deepColorStr.contains("<ivec:inkgroup>all</ivec:inkgroup>"))
+        assertTrue(deepColorStr.contains("<ivec:jobID>00000002</ivec:jobID>"))
+
+        val deepBlackStr = String(
+            CanonMaintenance.buildPayload(
+                action = MaintenanceAction.CLEAN_DEEP,
+                inkGroup = InkGroup.BLACK,
+                resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+            ),
+            Charsets.UTF_8,
+        )
+        assertTrue(deepBlackStr.contains("<ivec:inkgroup>black</ivec:inkgroup>"))
+
+        val rollerStr = String(
+            CanonMaintenance.buildPayload(
+                action = MaintenanceAction.ROLLER_CLEAN,
+                resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+            ),
+            Charsets.UTF_8,
+        )
+        assertTrue(rollerStr.contains("<ivec:operation>RollerCleaning</ivec:operation>"))
+        assertTrue(rollerStr.contains("<ivec:type>roller</ivec:type>"))
+        assertTrue(rollerStr.contains("<ivec:jobID>00000002</ivec:jobID>"))
+
+        val platenStr = String(
+            CanonMaintenance.buildPayload(
+                action = MaintenanceAction.BOTTOM_PLATE_CLEAN,
+                resolvedProtocol = MaintenanceProtocol.IVEC_XML_V2,
+            ),
+            Charsets.UTF_8,
+        )
+        assertTrue(platenStr.contains("<ivec:operation>RollerCleaning</ivec:operation>"))
+        assertTrue(platenStr.contains("<ivec:type>platen</ivec:type>"))
+        assertTrue(platenStr.contains("<ivec:jobID>00000002</ivec:jobID>"))
     }
 
     @Test
@@ -301,6 +417,34 @@ class CanonMaintenanceAndTelemetryTest {
         val g2000 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x1795, modelName = "G2000 series")
         assertTrue(g2000.entries.any { it.codeOrSignal.contains("กระพริบ 3") })
         assertTrue(g2000.inkNoteThai.contains("5 วินาที"))
+
+        val g3010 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x183B, modelName = "G3010 series")
+        assertTrue(g3010.familyTitle.contains("G3010"))
+        assertEquals(g2010.entries.size, g3010.entries.size)
+
+        val g3000 = CanonMaintenance.guideFor(CanonModelProfile.G2000_G2010, productId = 0x1794, modelName = "G3000 series")
+        assertTrue(g3000.familyTitle.contains("G3000"))
+        assertTrue(g3000.entries.any { it.codeOrSignal.contains("กระพริบ 3") })
+
+        val g3020 = CanonMaintenance.guideFor(CanonModelProfile.CANON_PIXMA_G3020_NCCE, productId = 0x18BF, modelName = "G3020 series")
+        assertTrue(g3020.familyTitle.contains("G3020"))
+        assertTrue(g3020.inkNoteThai.contains("GI-71"))
+        assertTrue(g3020.inkNoteThai.contains("MC-G02"))
+
+        val t500w = CanonMaintenance.guideFor(CanonModelProfile.BROTHER_INKTANK_T500W, productId = 0x0394, modelName = "DCP-T500W")
+        assertTrue(t500w.familyTitle.contains("DCP-T500W"))
+        assertTrue(t500w.inkNoteThai.contains("BT6000BK"))
+        assertTrue(t500w.entries.any { it.codeOrSignal.contains("46") })
+
+        val t420w = CanonMaintenance.guideFor(CanonModelProfile.BROTHER_INKTANK_T420W, productId = 0x0469, modelName = "DCP-T420W")
+        assertTrue(t420w.familyTitle.contains("DCP-T420W"))
+        assertTrue(t420w.inkNoteThai.contains("BTD60BK"))
+        assertTrue(t420w.entries.any { it.stepsThai.contains("Ink Flush") || it.title.contains("Ink Flush") })
+
+        val captGuide = CanonMaintenance.guideFor(CanonModelProfile.CANON_LBP2900_CAPT, productId = 0x2676, modelName = "Canon LBP2900")
+        assertTrue(captGuide.familyTitle.contains("LBP2900"))
+        assertTrue(captGuide.inkNoteThai.contains("303"))
+        assertTrue(captGuide.inkNoteThai.contains("325"))
 
         val mp287 = CanonMaintenance.guideFor(CanonModelProfile.MP287, productId = 0x1746, modelName = "MP287")
         val codes = mp287.entries.joinToString(" ") { it.codeOrSignal }
@@ -636,5 +780,85 @@ class CanonMaintenanceAndTelemetryTest {
         val customJam = customFeed.feed("@PJL INFO STATUS\r\nCODE=42000\r\nDISPLAY=\"Paper Jam\"\r\nONLINE=FALSE\r\n\u000C".toByteArray(Charsets.US_ASCII))
         assertEquals(1, customJam.size)
         assertTrue(customJam[0].recoveryHint!!.contains("CT202137"))
+    }
+
+    @Test
+    fun ufriiLtGuardAndBrotherPjlAndCanonCaptStatusBehaveCorrectly() {
+        val lbp6030 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x27C0,
+            deviceId = "MFG:Canon;CMD:LIPSLX,CPCA;MDL:LBP6030/6040/6018L;",
+        )
+        assertTrue(lbp6030.isUnsupportedUfriiModel)
+        assertTrue(CanonMaintenance.isUnsupportedNcceModel(lbp6030))
+        val ufriiReason = CanonMaintenance.unsupportedModelReasonThai(lbp6030)
+        assertNotNull(ufriiReason)
+        assertTrue(ufriiReason!!.contains("UFR-II LT"))
+        assertTrue(ufriiReason.contains("CAPT"))
+
+        for (brotherProfile in listOf(
+            CanonModelProfile.BROTHER_INKTANK_T500W,
+            CanonModelProfile.BROTHER_INKTANK_T420W,
+        )) {
+            assertEquals(
+                MaintenanceProtocol.BROTHER_PJL,
+                CanonMaintenance.resolveProtocol(brotherProfile, override = MaintenanceProtocol.BJL_CLASSIC),
+            )
+        }
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.BROTHER_PJL))
+        assertArrayEquals(
+            HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII),
+            CanonMaintenance.buildPayload(MaintenanceAction.STATUS_REFRESH, resolvedProtocol = MaintenanceProtocol.BROTHER_PJL),
+        )
+        for (action in listOf(
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )) {
+            assertFalse(CanonMaintenance.isActionSupported(action, MaintenanceProtocol.BROTHER_PJL))
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.BROTHER_PJL)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("Brother InkTank"))
+            try {
+                CanonMaintenance.buildPayload(action = action, resolvedProtocol = MaintenanceProtocol.BROTHER_PJL)
+                fail("Expected IllegalArgumentException for $action on BROTHER_PJL")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        assertEquals(
+            MaintenanceProtocol.CANON_CAPT_STATUS,
+            CanonMaintenance.resolveProtocol(CanonModelProfile.CANON_LBP2900_CAPT, override = MaintenanceProtocol.BJL_CLASSIC),
+        )
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.CANON_CAPT_STATUS))
+        assertArrayEquals(
+            CaptPackets.encode(CaptPackets.CHKXSTATUS),
+            CanonMaintenance.buildPayload(MaintenanceAction.STATUS_REFRESH, resolvedProtocol = MaintenanceProtocol.CANON_CAPT_STATUS),
+        )
+        for (action in listOf(
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.CLEAN_REGULAR,
+            MaintenanceAction.CLEAN_DEEP,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )) {
+            assertFalse(CanonMaintenance.isActionSupported(action, MaintenanceProtocol.CANON_CAPT_STATUS))
+            val reason = CanonMaintenance.unsupportedActionReasonThai(action, MaintenanceProtocol.CANON_CAPT_STATUS)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("303"))
+            try {
+                CanonMaintenance.buildPayload(action = action, resolvedProtocol = MaintenanceProtocol.CANON_CAPT_STATUS)
+                fail("Expected IllegalArgumentException for $action on CANON_CAPT_STATUS")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
     }
 }

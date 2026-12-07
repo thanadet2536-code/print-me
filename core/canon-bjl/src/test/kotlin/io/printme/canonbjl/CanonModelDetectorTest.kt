@@ -53,6 +53,219 @@ class CanonModelDetectorTest {
             deviceId = "MFG:Canon;CMD:BJRaster3,NCCe,IVEC;MDL:G3010 series;",
         )
         assertTrue(detected.isNewerNcceModel)
+        assertEquals(CanonModelProfile.G2000_G2010, detected.profile)
+        assertTrue(detected.supportsBjraster3)
+    }
+
+    @Test
+    fun detectsCanonG3000AndG3010WithoutConflictingWithMg3000() {
+        val g3000ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x1794,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.G2000_G2010, g3000ByPid.profile)
+        assertEquals(PrinterProtocolFamily.CANON_BJRASTER3, g3000ByPid.profile.protocolFamily)
+        assertTrue(g3000ByPid.profile.defaultSafeBottomMargin)
+        assertTrue(g3000ByPid.supportsBjraster3)
+
+        val g3000ByModel = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0,
+            deviceId = "MFG:Canon;CMD:BJRaster3,IVEC;MDL:G3000 series;",
+        )
+        assertEquals(CanonModelProfile.G2000_G2010, g3000ByModel.profile)
+        assertTrue(g3000ByModel.profile.defaultSafeBottomMargin)
+
+        val g3010ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x183B,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.G2000_G2010, g3010ByPid.profile)
+        assertEquals(PrinterProtocolFamily.CANON_BJRASTER3, g3010ByPid.profile.protocolFamily)
+        assertTrue(g3010ByPid.supportsBjraster3)
+
+        val g4010ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x183D,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.G2000_G2010, g4010ByPid.profile)
+
+        val mg3000 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x180B,
+            deviceId = "MFG:Canon;CMD:BJRaster3,IVEC;MDL:MG3000 series;",
+        )
+        assertEquals(CanonModelProfile.MG2900, mg3000.profile)
+
+        val mg3000ByModelOnly = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0,
+            deviceId = "MFG:Canon;MDL:MG3000 series;",
+        )
+        assertEquals(CanonModelProfile.MG2900, mg3000ByModelOnly.profile)
+
+        val e3100ByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x1828,
+            deviceId = "MFG:Canon;MDL:E3100 series;CMD:BJRaster3,IVEC;",
+        )
+        assertEquals(CanonModelProfile.E3100, e3100ByPid.profile)
+    }
+
+    @Test
+    fun detectsCanonPwgOverIvecNcceModels() {
+        val g3020 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x18BF,
+            deviceId = "MFG:Canon;CMD:NCCe,IVEC,URF;MDL:G3020 series;",
+        )
+        assertEquals(CanonModelProfile.CANON_PIXMA_G3020_NCCE, g3020.profile)
+        assertEquals(PrinterProtocolFamily.CANON_IVEC_PWG, g3020.profile.protocolFamily)
+        assertTrue(g3020.supportsCanonIvecPwg)
+        assertTrue(g3020.isNewerNcceModel)
+        assertFalse(g3020.supportsBjraster3)
+        assertTrue(g3020.profile.supportsColor)
+        assertFalse(g3020.profile.defaultSafeBottomMargin)
+
+        for ((pid, mdl) in listOf(
+            0x18BD to "",
+            0x18B7 to "TS3400 series",
+            0x18BF to "",
+        )) {
+            val byPid = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.CANON_VENDOR_ID,
+                productId = pid,
+                deviceId = if (mdl.isNotEmpty()) "MFG:Canon;MDL:$mdl;CMD:NCCe,IVEC;" else "",
+            )
+            assertEquals("Expected G3020_NCCE for PID 0x${pid.toString(16)}", CanonModelProfile.CANON_PIXMA_G3020_NCCE, byPid.profile)
+            assertTrue(byPid.supportsCanonIvecPwg)
+        }
+
+        val g1020ByModel = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x9999,
+            deviceId = "MFG:Canon;MDL:G1020 series;CMD:NCCe,IVEC;",
+        )
+        assertEquals(CanonModelProfile.CANON_PIXMA_G3020_NCCE, g1020ByModel.profile)
+        assertTrue(g1020ByModel.supportsCanonIvecPwg)
+
+        val unknownNcceIvec = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x9998,
+            deviceId = "MFG:Canon;MDL:PIXMA Future;CMD:NCCe,IVEC;",
+        )
+        assertEquals(CanonModelProfile.CANON_PIXMA_G3020_NCCE, unknownNcceIvec.profile)
+        assertTrue(unknownNcceIvec.supportsCanonIvecPwg)
+        assertTrue(unknownNcceIvec.isNewerNcceModel)
+        assertFalse(unknownNcceIvec.supportsBjraster3)
+    }
+
+    @Test
+    fun detectsBrotherInkTankBrjpcAndPwgModels() {
+        val t500wByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+            productId = 0x0394,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.BROTHER_INKTANK_T500W, t500wByPid.profile)
+        assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_BRJPC, t500wByPid.profile.protocolFamily)
+        assertEquals("Brother", t500wByPid.manufacturer)
+        assertTrue(t500wByPid.supportsBrotherInkjet)
+        assertFalse(t500wByPid.supportsBrLaser)
+        assertTrue(t500wByPid.profile.supportsColor)
+
+        val t500wByModel = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+            productId = 0x0991,
+            deviceId = "MFG:Brother;MDL:DCP-T500W;CMD:HBP;CLS:PRINTER;",
+        )
+        assertEquals(CanonModelProfile.BROTHER_INKTANK_T500W, t500wByModel.profile)
+        assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_BRJPC, t500wByModel.profile.protocolFamily)
+        assertTrue(t500wByModel.supportsBrotherInkjet)
+
+        for (pid in listOf(0x0393, 0x0395, 0x040F)) {
+            val brjpc = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals("Expected BROTHER_INKTANK_T500W for PID 0x${pid.toString(16)}", CanonModelProfile.BROTHER_INKTANK_T500W, brjpc.profile)
+            assertTrue(brjpc.supportsBrotherInkjet)
+        }
+
+        val t420wByPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+            productId = 0x0469,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.BROTHER_INKTANK_T420W, t420wByPid.profile)
+        assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_PWG, t420wByPid.profile.protocolFamily)
+        assertTrue(t420wByPid.supportsBrotherInkjet)
+        assertFalse(t420wByPid.supportsBrLaser)
+        assertTrue(t420wByPid.profile.supportsColor)
+
+        for (pid in listOf(0x0465, 0x0468, 0x046B)) {
+            val pwg = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.BROTHER_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals("Expected BROTHER_INKTANK_T420W for PID 0x${pid.toString(16)}", CanonModelProfile.BROTHER_INKTANK_T420W, pwg.profile)
+            assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_PWG, pwg.profile.protocolFamily)
+            assertTrue(pwg.supportsBrotherInkjet)
+        }
+    }
+
+    @Test
+    fun detectsCanonCaptPrintersAndGuardsUnsupportedUfriiLt() {
+        val captCases = listOf(
+            Triple(0x2676, "Canon LBP2900", CanonCaptModelVariant.LBP2900),
+            Triple(0x266A, "LBP3000", CanonCaptModelVariant.LBP3000),
+            Triple(0x26DA, "LBP3010", CanonCaptModelVariant.LBP3010),
+            Triple(0x271A, "LBP6000/LBP6018", CanonCaptModelVariant.LBP6000),
+        )
+        for ((pid, mdl, expectedVariant) in captCases) {
+            val byPid = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.CANON_VENDOR_ID,
+                productId = pid,
+                deviceId = "",
+            )
+            assertEquals("Expected CANON_LBP2900_CAPT for PID 0x${pid.toString(16)}", CanonModelProfile.CANON_LBP2900_CAPT, byPid.profile)
+            assertEquals(PrinterProtocolFamily.CANON_CAPT, byPid.profile.protocolFamily)
+            assertTrue(byPid.supportsCanonCapt)
+            assertFalse(byPid.profile.supportsColor)
+            assertFalse(byPid.isUnsupportedUfriiModel)
+            assertEquals(expectedVariant, CanonModelDetector.resolveCaptVariant(pid, mdl))
+
+            val byMdl = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.CANON_VENDOR_ID,
+                productId = 0,
+                deviceId = "MFG:Canon;MDL:$mdl;CMD:CAPT;",
+            )
+            assertEquals(CanonModelProfile.CANON_LBP2900_CAPT, byMdl.profile)
+            assertTrue(byMdl.supportsCanonCapt)
+            assertEquals(expectedVariant, CanonModelDetector.resolveCaptVariant(0, mdl))
+        }
+
+        val lbp6030 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0x27C0,
+            deviceId = "MFG:Canon;CMD:LIPSLX,CPCA;MDL:LBP6030/6040/6018L;",
+        )
+        assertTrue(lbp6030.isUnsupportedUfriiModel)
+        assertFalse(lbp6030.supportsCanonCapt)
+        assertFalse(lbp6030.profile == CanonModelProfile.CANON_LBP2900_CAPT)
+
+        val lbp6030ByModelOnly = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.CANON_VENDOR_ID,
+            productId = 0,
+            deviceId = "MFG:Canon;CMD:LIPSLX,CPCA;MDL:LBP6030/6040/6018L;",
+        )
+        assertTrue(lbp6030ByModelOnly.isUnsupportedUfriiModel)
+        assertFalse(lbp6030ByModelOnly.supportsCanonCapt)
     }
 
     @Test
@@ -218,6 +431,15 @@ class CanonModelDetectorTest {
             productId = 0x0482,
             deviceId = "MFG:Brother;MDL:DCP-T420W;CMD:HBP;CLS:PRINTER;",
         )
+        assertEquals(
+            CanonModelProfile.BROTHER_INKTANK_T420W,
+            inkTankDcpT420w.profile,
+        )
+        assertEquals(
+            PrinterProtocolFamily.BROTHER_INKTANK_PWG,
+            inkTankDcpT420w.profile.protocolFamily,
+        )
+        assertTrue(inkTankDcpT420w.supportsBrotherInkjet)
         assertFalse(
             "Brother InkTank DCP-T420W must NOT match BROTHER_LASER",
             inkTankDcpT420w.profile == CanonModelProfile.BROTHER_LASER,
