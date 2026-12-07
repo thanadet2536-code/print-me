@@ -58,6 +58,7 @@ class PrintMeUiTest {
     @Test
     fun sharedCardCanBeCroppedAndUsedInPrintPreview() {
         val activity = ui.activity
+        val launchIntent = activity.intent
         val uri = PrintMeCameraFileProvider.createTempCaptureUri(activity, "test_card")
         try {
             val photo = Bitmap.createBitmap(480, 360, Bitmap.Config.ARGB_8888)
@@ -97,6 +98,8 @@ class PrintMeUiTest {
                 ui.onAllNodesWithContentDescription("ตัวอย่างก่อนพิมพ์").fetchSemanticsNodes().isNotEmpty()
             }
         } finally {
+            // ActivityScenario matches lifecycle callbacks against the intent it launched with.
+            ui.runOnUiThread { activity.intent = launchIntent }
             PrintMeCameraFileProvider.deleteTempCapture(activity, uri)
         }
     }
