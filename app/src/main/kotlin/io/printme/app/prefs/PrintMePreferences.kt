@@ -109,6 +109,31 @@ class PrintMePreferences(context: Context) {
         }.apply()
     }
 
+    fun getReverseOrder(defaultVal: Boolean): Boolean =
+        if (prefs.contains(KEY_REVERSE_ORDER)) prefs.getBoolean(KEY_REVERSE_ORDER, defaultVal) else defaultVal
+
+    fun setReverseOrder(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_REVERSE_ORDER, enabled).apply()
+    }
+
+    fun getReverseOrderForDevice(deviceKey: String?, defaultVal: Boolean): Boolean {
+        if (!deviceKey.isNullOrBlank()) {
+            val key = "reverse_order_$deviceKey"
+            return if (prefs.contains(key)) prefs.getBoolean(key, defaultVal) else defaultVal
+        }
+        return getReverseOrder(defaultVal)
+    }
+
+    fun setReverseOrderForDevice(deviceKey: String?, enabled: Boolean) {
+        prefs.edit().apply {
+            if (!deviceKey.isNullOrBlank()) {
+                putBoolean("reverse_order_$deviceKey", enabled)
+            } else {
+                putBoolean(KEY_REVERSE_ORDER, enabled)
+            }
+        }.apply()
+    }
+
     fun getGithubRepo(defaultVal: String): String =
         prefs.getString("github_repo", defaultVal)?.ifBlank { defaultVal } ?: defaultVal
 
@@ -331,6 +356,7 @@ class PrintMePreferences(context: Context) {
         private const val MAX_HISTORY_ITEMS = 25
         private const val ONE_DAY_MS = 24L * 3600_000L
         private const val KEY_QUIET_MODE = "quiet_mode"
+        private const val KEY_REVERSE_ORDER = "reverse_order"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_LAST_DEEP_CLEAN_MS = "last_deep_clean_ms"

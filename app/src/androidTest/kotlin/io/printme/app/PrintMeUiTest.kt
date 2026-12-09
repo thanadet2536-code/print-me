@@ -137,6 +137,7 @@ class AndroidPrintOptionsUiTest {
         ui.onNodeWithText("ตัวเลือกพิมพ์").assertIsDisplayed()
         ui.onNodeWithText("เว้นขอบล่าง 20 มม.").assertIsDisplayed()
         ui.onNodeWithText("พิมพ์เงียบ").assertIsDisplayed()
+        ui.onNodeWithText("พิมพ์ย้อนกลับ (Reverse)").assertIsDisplayed()
         ui.onNodeWithText("ใช้ตัวเลือก").assertIsDisplayed()
         ui.onNodeWithText("ยกเลิก").assertIsDisplayed()
     }

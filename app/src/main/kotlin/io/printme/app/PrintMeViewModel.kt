@@ -107,6 +107,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             safeBottomMargin = prefs.getSafeBottomMarginForDevice(prefs.getSelectedPrinterKey(), true),
             quietMode = prefs.getQuietMode(),
             layoutMode = prefs.getLastLayoutMode(),
+            reverseOrder = prefs.getReverseOrderForDevice(prefs.getSelectedPrinterKey(), false),
         ),
     )
     val options: StateFlow<PrintOptions> = _options.asStateFlow()
@@ -252,8 +253,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
                             activePrinter.deviceKey,
                             activePrinter.effectiveProfile.defaultSafeBottomMargin,
                         )
+                        val resolvedReverse = prefs.getReverseOrderForDevice(
+                            activePrinter.deviceKey,
+                            activePrinter.effectiveProfile.defaultReverseOrder,
+                        )
                         val coerced = coerceOptionsForPrinter(
-                            _options.value.copy(safeBottomMargin = resolvedMargin),
+                            _options.value.copy(
+                                safeBottomMargin = resolvedMargin,
+                                reverseOrder = resolvedReverse,
+                            ),
                             activePrinter,
                         )
                         if (_options.value != coerced) {
@@ -430,8 +438,15 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             printer.deviceKey,
             printer.effectiveProfile.defaultSafeBottomMargin,
         )
+        val resolvedReverse = prefs.getReverseOrderForDevice(
+            printer.deviceKey,
+            printer.effectiveProfile.defaultReverseOrder,
+        )
         val coerced = coerceOptionsForPrinter(
-            _options.value.copy(safeBottomMargin = resolvedSafeMargin),
+            _options.value.copy(
+                safeBottomMargin = resolvedSafeMargin,
+                reverseOrder = resolvedReverse,
+            ),
             printer,
         )
         if (_options.value != coerced) {
@@ -631,9 +646,13 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         prefs.setProfileOverride(printer.deviceKey, profile)
         if (profile != null) {
             prefs.setSafeBottomMarginForDevice(printer.deviceKey, profile.defaultSafeBottomMargin)
+            prefs.setReverseOrderForDevice(printer.deviceKey, profile.defaultReverseOrder)
             if (printer.deviceKey == resolveActivePrinter()?.deviceKey) {
                 val coerced = coerceOptionsForPrinter(
-                    _options.value.copy(safeBottomMargin = profile.defaultSafeBottomMargin),
+                    _options.value.copy(
+                        safeBottomMargin = profile.defaultSafeBottomMargin,
+                        reverseOrder = profile.defaultReverseOrder,
+                    ),
                     printer.copy(effectiveProfile = profile),
                 )
                 _options.value = coerced
@@ -668,6 +687,8 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         val activePrinter = resolveActivePrinter()
         val defaultSafeMargin = activePrinter?.effectiveProfile?.defaultSafeBottomMargin
             ?: prefs.getSafeBottomMargin(true)
+        val defaultReverse = activePrinter?.effectiveProfile?.defaultReverseOrder
+            ?: prefs.getReverseOrder(false)
         val rawOptions = PrintOptions(
             paperSize = if (source is PrintSource.IdCardSheet) PaperSize.A4 else prefs.getLastSelectedPaper(),
             printMode = prefs.getLastPrintMode(),
@@ -678,6 +699,7 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
             safeBottomMargin = prefs.getSafeBottomMarginForDevice(activePrinter?.deviceKey, defaultSafeMargin),
             quietMode = prefs.getQuietMode(),
             layoutMode = if (source is PrintSource.PdfUri) prefs.getLastLayoutMode() else LayoutMode.SINGLE,
+            reverseOrder = prefs.getReverseOrderForDevice(activePrinter?.deviceKey, defaultReverse),
         )
         _options.value = coerceOptionsForPrinter(rawOptions, activePrinter)
         _selectedSource.value = source
@@ -731,6 +753,9 @@ class PrintMeViewModel(application: Application) : AndroidViewModel(application)
         prefs.setLastPrintMode(next.printMode)
         prefs.setLastScaleMode(next.scaleMode)
         prefs.setSafeBottomMarginForDevice(activePrinterDeviceKey(), next.safeBottomMargin)
+        if (next.reverseOrder != prev.reverseOrder) {
+            prefs.setReverseOrderForDevice(activePrinterDeviceKey(), next.reverseOrder)
+        }
         if (activePrinter == null || activePrinter.effectiveProfile.supportsQuietMode) {
             prefs.setQuietMode(next.quietMode)
         }

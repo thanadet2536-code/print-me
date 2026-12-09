@@ -50,6 +50,7 @@ data class PrintOptions(
     val safeBottomMargin: Boolean = true,
     val quietMode: Boolean = false,
     val layoutMode: LayoutMode = LayoutMode.SINGLE,
+    val reverseOrder: Boolean = false,
 ) {
     /**
      * Computes inner pixel padding inside the printable area when [safeBottomMargin] is enabled.
@@ -170,6 +171,9 @@ object PrintJobCalculator {
                 "ทุกหน้า"
             } else {
                 "หน้า $tr"
+            }
+            if (options.reverseOrder) {
+                parts += "พิมพ์ย้อนกลับ"
             }
         } else if (options.scaleMode == ScaleMode.FILL) {
             parts += "เต็มแผ่น"

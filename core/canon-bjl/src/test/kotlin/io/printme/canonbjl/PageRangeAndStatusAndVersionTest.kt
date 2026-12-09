@@ -268,11 +268,16 @@ class PageRangeAndStatusAndVersionTest {
             ),
         )
         assertEquals(
+            "A4 · สี · 600dpi · 1 ชุด · ทุกหน้า · พิมพ์ย้อนกลับ",
+            PrintJobCalculator.oneLineSummary(PrintOptions(reverseOrder = true), isPdf = true),
+        )
+        assertEquals(
             "A4 · ขาวดำ · 600dpi · 1 ชุด",
             PrintJobCalculator.oneLineSummary(
                 PrintOptions(
                     printMode = PrintMode.STANDARD_600_MONO,
                     scaleMode = ScaleMode.FIT,
+                    reverseOrder = true,
                 ),
                 isPdf = false,
             ),
@@ -339,9 +344,10 @@ class PageRangeAndStatusAndVersionTest {
             layoutMode = LayoutMode.SINGLE,
         )
 
-        // Changing copies, quietMode, or color/DPI printMode should NOT re-render preview bitmap
+        // Changing copies, quietMode, reverseOrder, or color/DPI printMode should NOT re-render preview bitmap
         assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(copies = 5)))
         assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(quietMode = true)))
+        assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(reverseOrder = true)))
         assertFalse(PrintJobCalculator.requiresPreviewBitmapRegen(base, base.copy(printMode = PrintMode.FAST_300_MONO)))
 
         // Changing geometry/layout/range MUST re-render preview bitmap

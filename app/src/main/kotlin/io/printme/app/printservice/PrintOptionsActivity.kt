@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import io.printme.app.prefs.PrintMePreferences
 import io.printme.app.ui.SettingsToggleRow
 import io.printme.app.ui.theme.PrintMeTheme
+import io.printme.app.usb.CanonUsbTransport
+import io.printme.canonbjl.CanonModelDetector
 
 /**
  * Advanced Print Options screen opened when the user taps "More options" inside Android's
@@ -73,10 +75,43 @@ class PrintOptionsActivity : ComponentActivity() {
         }
         val initialQuiet = prefs.getQuietMode()
 
+        val connected = try {
+            CanonUsbTransport.listConnectedPrinters(this)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val localPrinterId = jobInfo?.printerId?.localId
+        val matchedDev = if (localPrinterId != null) {
+            connected.firstOrNull { it.deviceName == localPrinterId }
+        } else {
+            connected.singleOrNull()
+        }
+        val detectedProfile = matchedDev?.let { dev ->
+            CanonModelDetector.detect(
+                vendorId = dev.vendorId,
+                productId = dev.productId,
+                deviceId = "",
+                fallbackProductName = dev.productName.orEmpty(),
+            ).profile
+        }
+        val selectedKey = prefs.getSelectedPrinterKey()
+        val matchingKey = matchedDev?.let { dev ->
+            val prefix = "${dev.vendorId}_${dev.productId}_"
+            selectedKey?.takeIf { it.startsWith(prefix) }
+        }
+        val effectiveProfile = matchingKey?.let { prefs.getProfileOverride(it) } ?: detectedProfile
+        val defaultReverse = effectiveProfile?.defaultReverseOrder ?: false
+        val initialReverse = if (jobInfo?.hasAdvancedOption(OPT_REVERSE_ORDER) == true) {
+            jobInfo.getAdvancedIntOption(OPT_REVERSE_ORDER) != 0
+        } else {
+            prefs.getReverseOrderForDevice(matchingKey, defaultReverse)
+        }
+
         setContent {
             PrintMeTheme {
                 var safeMargin by rememberSaveable { mutableStateOf(initialSafe) }
                 var quietMode by rememberSaveable { mutableStateOf(initialQuiet) }
+                var reverseOrder by rememberSaveable { mutableStateOf(initialReverse) }
 
                 val cancel = {
                     setResult(Activity.RESULT_CANCELED)
@@ -119,10 +154,15 @@ class PrintOptionsActivity : ComponentActivity() {
                                     onClick = {
                                         prefs.setSafeBottomMargin(safeMargin)
                                         prefs.setQuietMode(quietMode)
+                                        prefs.setReverseOrder(reverseOrder)
+                                        if (matchingKey != null) {
+                                            prefs.setReverseOrderForDevice(matchingKey, reverseOrder)
+                                        }
                                         val data = Intent().apply {
                                             if (jobInfo != null) {
                                                 val updated = PrintJobInfo.Builder(jobInfo)
                                                 updated.putAdvancedOption(OPT_SAFE_MARGIN, if (safeMargin) 1 else 0)
+                                                updated.putAdvancedOption(OPT_REVERSE_ORDER, if (reverseOrder) 1 else 0)
                                                 putExtra(PrintService.EXTRA_PRINT_JOB_INFO, updated.build())
                                             }
                                         }
@@ -174,6 +214,13 @@ class PrintOptionsActivity : ComponentActivity() {
                                         checked = quietMode,
                                         onCheckedChange = { quietMode = it },
                                     )
+                                    HorizontalDivider()
+                                    SettingsToggleRow(
+                                        title = "พิมพ์ย้อนกลับ (Reverse)",
+                                        description = "พิมพ์จากหน้าสุดท้ายไปหน้าแรก เพื่อให้หน้า 1 อยู่บนสุด (แนะนำสำหรับ G2000/G2010)",
+                                        checked = reverseOrder,
+                                        onCheckedChange = { reverseOrder = it },
+                                    )
                                 }
                             }
                         }
@@ -185,5 +232,6 @@ class PrintOptionsActivity : ComponentActivity() {
 
     companion object {
         const val OPT_SAFE_MARGIN = "printme_safe_margin"
+        const val OPT_REVERSE_ORDER = "printme_reverse_order"
     }
 }

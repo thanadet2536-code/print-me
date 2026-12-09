@@ -22,6 +22,7 @@ enum class CanonModelProfile(
     val protocolFamily: PrinterProtocolFamily = PrinterProtocolFamily.CANON_BJRASTER3,
     val supportsColor: Boolean = true,
     val supportsQuietMode: Boolean = true,
+    val defaultReverseOrder: Boolean = false,
 ) {
     MP287(
         id = "mp287",
@@ -54,6 +55,7 @@ enum class CanonModelProfile(
         hasEscWFirstPage = false,
         bjlControlCommand = null,
         defaultSafeBottomMargin = true,
+        defaultReverseOrder = true,
     ),
     IP2700(
         id = "ip2700",

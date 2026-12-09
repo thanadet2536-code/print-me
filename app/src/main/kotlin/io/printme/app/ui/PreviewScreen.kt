@@ -1134,6 +1134,16 @@ private fun PrintSettingsSheetContent(
                 }
             }
 
+            // 6b. Reverse Page Order (PDF)
+            if (isPdf) {
+                SettingsToggleRow(
+                    title = "พิมพ์ย้อนกลับ (Reverse)",
+                    description = "พิมพ์จากหน้าสุดท้ายไปหน้าแรก เพื่อให้หน้า 1 อยู่บนสุด (แนะนำสำหรับ G2000/G2010)",
+                    checked = options.reverseOrder,
+                    onCheckedChange = { checked -> onUpdateOptions { it.copy(reverseOrder = checked) } },
+                )
+            }
+
             // 7. Scale on Paper
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ขนาดบนกระดาษ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
