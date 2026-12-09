@@ -6,7 +6,7 @@
 
 ---
 
-## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.8.0` (USB OTG)
+## เครื่องพิมพ์ที่รองรับและขอบเขตใน `v0.8.1` (USB OTG)
 
 ใช้โปรโตคอล **IVEC XML + Canon BJRaster3 (`ESC (` + PackBits)** สำหรับ Canon PIXMA รุ่นคลาสสิก, **PWG-over-IVEC (`IVEC V2` + `RaS2`)** สำหรับ Canon NCCe รุ่นใหม่, **Canon CAPT + Hi-SCoA** สำหรับ Canon Laser Shot LBP2900–LBP6000, **Brother InkTank BRJPC (JPEG-in-`'G'`)** และ **PWG Raster (`RaS2`)**, **ESC/P-R (`REMOTE1` + `setq`/`setj`/`dsnd` PackBits RGB3) + `@BDC ST2`** สำหรับ Epson L-Series/EcoTank, **Zenographics ZjStream (`-z2 -P -L0`) + ITU-T T.82 JBIG1** สำหรับ HP M12a/P1102, **`brlaser` (`@PJL` + Mode `1030m`)** สำหรับ Fuji Xerox P115b & Brother Laser, **QPDL v2 + Compression `0x11` (SpliX)** สำหรับ HP Laser 107a / Samsung SPL, และ **PCL 5e (`ESC *b2M` TIFF PackBits)** สำหรับเลเซอร์สำนักงาน:
 
@@ -28,7 +28,7 @@
 
 ---
 
-## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.8.0`)
+## ฟีเจอร์หลัก (Phase 1, Phase 2, Multi-Brand Lasers, Phase 3 USB Protocols — `v0.8.1`)
 
 ### 1. การพิมพ์เอกสาร & ระบบจัดการหน้ากระดาษ
 - **3-Tab Bottom Navigation (`พิมพ์` / `บำรุงรักษา` / `ตั้งค่า`):**
@@ -119,7 +119,7 @@ Android อนุญาตให้ติดตั้ง APK เวอร์ช�
    ```
 2. ใส่ใน GitHub Repository **Settings → Secrets and variables → Actions**:
    - `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`printme`), `KEY_PASSWORD`
-3. เมื่อออกรุ่นใหม่ ให้เพิ่ม `versionCode` และตั้ง `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag ของรุ่นนั้น เช่น `git tag v0.8.0 && git push origin v0.8.0` จากนั้น `.github/workflows/release.yml` จะตรวจสอบเวอร์ชัน รันชุดทดสอบ บิลด์และเซ็น APK ตรวจสิทธิ์ของรุ่น Offline และอัปโหลดไฟล์พร้อม SHA-256 ไปยัง GitHub Releases
+3. เมื่อออกรุ่นใหม่ ให้เพิ่ม `versionCode` และตั้ง `versionName` ใน `app/build.gradle.kts` ให้ตรงกับ tag ของรุ่นนั้น เช่น `git tag v0.8.1 && git push origin v0.8.1` จากนั้น `.github/workflows/release.yml` จะตรวจสอบเวอร์ชัน รันชุดทดสอบ บิลด์และเซ็น APK ตรวจสิทธิ์ของรุ่น Offline และอัปโหลดไฟล์พร้อม SHA-256 ไปยัง GitHub Releases
 
 ---
 
