@@ -161,4 +161,55 @@ class DocumentPrintPipelinePdfTest {
             pdfFile.delete()
         }
     }
+
+    @Test
+    fun streamToEncoderSupportsReverseOrderForSingleAndTwoUp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val pdfFile = createThreePagePdfFile(context.cacheDir)
+        try {
+            val source = PrintSource.PdfUri(Uri.fromFile(pdfFile), "reverse.pdf")
+
+            val singleOut = ByteArrayOutputStream()
+            val singleMessages = mutableListOf<String>()
+            DocumentPrintPipeline.streamToEncoder(
+                context = context,
+                source = source,
+                out = singleOut,
+                profile = CanonModelProfile.G2000_G2010,
+                options = PrintOptions(
+                    printMode = PrintMode.FAST_300_MONO,
+                    reverseOrder = true,
+                ),
+                onProgress = { _, _, msg -> singleMessages.add(msg) },
+                cancelled = { false },
+            )
+            assertTrue("Expected non-empty G2010 reverse stream output", singleOut.size() > 0)
+            assertEquals(3, singleMessages.size)
+            assertTrue(singleMessages[0].contains("หน้า 3 "))
+            assertTrue(singleMessages[1].contains("หน้า 2 "))
+            assertTrue(singleMessages[2].contains("หน้า 1 "))
+
+            val twoUpOut = ByteArrayOutputStream()
+            val twoUpMessages = mutableListOf<String>()
+            DocumentPrintPipeline.streamToEncoder(
+                context = context,
+                source = source,
+                out = twoUpOut,
+                profile = CanonModelProfile.G2000_G2010,
+                options = PrintOptions(
+                    printMode = PrintMode.FAST_300_MONO,
+                    layoutMode = LayoutMode.TWO_UP,
+                    reverseOrder = true,
+                ),
+                onProgress = { _, _, msg -> twoUpMessages.add(msg) },
+                cancelled = { false },
+            )
+            assertTrue("Expected non-empty G2010 2-up reverse stream output", twoUpOut.size() > 0)
+            assertEquals(2, twoUpMessages.size)
+            assertTrue(twoUpMessages[0].contains("หน้า 3 "))
+            assertTrue(twoUpMessages[1].contains("หน้า 1-2 "))
+        } finally {
+            pdfFile.delete()
+        }
+    }
 }

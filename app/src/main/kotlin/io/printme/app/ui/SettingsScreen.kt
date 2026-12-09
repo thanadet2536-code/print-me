@@ -254,7 +254,7 @@ fun SettingsScreen(
                             )
                             SettingsMenuItem(
                                 section = SettingsSection.DEFAULTS,
-                                summary = "กระดาษ สี คุณภาพ และขอบกระดาษ",
+                                summary = "กระดาษ สี คุณภาพ ลำดับหน้า และขอบกระดาษ",
                                 onClick = { section = SettingsSection.DEFAULTS },
                             )
                             SettingsMenuItem(
@@ -660,6 +660,12 @@ private fun DefaultPrintSettings(
                     onCheckedChange = { checked -> onUpdateOptions { it.copy(quietMode = checked) } },
                 )
             }
+            SettingsToggleRow(
+                title = "พิมพ์ย้อนกลับ (Reverse)",
+                description = "พิมพ์จากหน้าสุดท้ายไปหน้าแรก เพื่อให้หน้า 1 อยู่บนสุด (เปิดเป็นค่าเริ่มต้นใน Canon G2000/G2010)",
+                checked = options.reverseOrder,
+                onCheckedChange = { checked -> onUpdateOptions { it.copy(reverseOrder = checked) } },
+            )
             SettingsToggleRow(
                 title = "เว้นขอบล่าง 20 มม.",
                 description = "ช่วยให้ข้อความท้ายหน้าพิมพ์ได้ครบใน Canon G2000/G2010",

@@ -382,6 +382,7 @@ class PrintJobForegroundService : Service() {
             safeBottomMargin = intent.getBooleanExtra(EXTRA_SAFE_MARGIN, profile.defaultSafeBottomMargin),
             quietMode = intent.getBooleanExtra(EXTRA_QUIET_MODE, false),
             layoutMode = LayoutMode.fromId(intent.getStringExtra(EXTRA_LAYOUT_MODE)),
+            reverseOrder = intent.getBooleanExtra(EXTRA_REVERSE_ORDER, profile.defaultReverseOrder),
         )
 
         val subtitle = "${options.paperSize.displayName} • ${options.printMode.displayName} • ${options.copies} ชุด"
@@ -434,6 +435,7 @@ class PrintJobForegroundService : Service() {
                 safeBottomMargin = options.safeBottomMargin,
                 quietMode = options.quietMode,
                 layoutModeId = options.layoutMode.id,
+                reverseOrder = options.reverseOrder,
             )
         }
         is PendingJob.Maintenance -> PersistedJobRecord(
@@ -502,6 +504,7 @@ class PrintJobForegroundService : Service() {
             safeBottomMargin = safeBottomMargin,
             quietMode = quietMode,
             layoutMode = LayoutMode.fromId(layoutModeId),
+            reverseOrder = reverseOrder,
         )
         val subtitle = "${options.paperSize.displayName} • ${options.printMode.displayName} • ${options.copies} ชุด"
         return PendingJob.Print(
@@ -1452,6 +1455,7 @@ class PrintJobForegroundService : Service() {
         const val EXTRA_SAFE_MARGIN = "safe_margin"
         const val EXTRA_QUIET_MODE = "quiet_mode"
         const val EXTRA_LAYOUT_MODE = "layout_mode"
+        const val EXTRA_REVERSE_ORDER = "reverse_order"
         const val EXTRA_MAINT_ACTION = "maint_action"
         const val EXTRA_MAINT_INK_GROUP = "maint_ink_group"
         const val EXTRA_MAINT_PROTOCOL = "maint_protocol"
@@ -1517,6 +1521,7 @@ class PrintJobForegroundService : Service() {
                 putExtra(EXTRA_SAFE_MARGIN, options.safeBottomMargin)
                 putExtra(EXTRA_QUIET_MODE, options.quietMode)
                 putExtra(EXTRA_LAYOUT_MODE, options.layoutMode.id)
+                putExtra(EXTRA_REVERSE_ORDER, options.reverseOrder)
             }
             ContextCompat.startForegroundService(context, intent)
         }

@@ -645,6 +645,14 @@ object DocumentPrintPipeline {
         }
     }
 
+    internal fun resolveSinglePageOrder(pages: List<Int>, reverseOrder: Boolean): List<Int> =
+        if (reverseOrder) pages.asReversed() else pages
+
+    internal fun resolveTwoUpSheetOrder(pages: List<Int>, reverseOrder: Boolean): List<List<Int>> {
+        val sheets = pages.chunked(2)
+        return if (reverseOrder) sheets.asReversed() else sheets
+    }
+
     private fun streamPdfFromRenderer(
         renderer: PdfRenderer,
         pages: List<Int>,
@@ -663,10 +671,11 @@ object DocumentPrintPipeline {
             val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
 
             if (!useTwoUp) {
-                val totalJobs = pages.size * copies
+                val orderedPages = resolveSinglePageOrder(pages, options.reverseOrder)
+                val totalJobs = orderedPages.size * copies
                 var jobIdx = 0
                 for (copy in 1..copies) {
-                    for (pageIndex in pages) {
+                    for (pageIndex in orderedPages) {
                         if (cancelled()) return
                         jobIdx++
                         onProgress(jobIdx, totalJobs, "กำลังพิมพ์หน้า ${pageIndex + 1} (แผ่นที่ $jobIdx/$totalJobs)")
@@ -706,7 +715,7 @@ object DocumentPrintPipeline {
                     }
                 }
             } else {
-                val sheets = pages.chunked(2)
+                val sheets = resolveTwoUpSheetOrder(pages, options.reverseOrder)
                 val totalJobs = sheets.size * copies
                 val (topRect, bottomRect) = splitTwoUpRects(targetRect)
                 var jobIdx = 0

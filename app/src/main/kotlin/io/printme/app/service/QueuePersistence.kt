@@ -28,6 +28,7 @@ data class PersistedJobRecord(
     val safeBottomMargin: Boolean = true,
     val quietMode: Boolean = false,
     val layoutModeId: String = "single",
+    val reverseOrder: Boolean = false,
     val maintActionId: String = "",
     val maintInkGroupId: String = "",
     val maintProtocolId: String = "",
@@ -116,6 +117,7 @@ object QueuePersistence {
                     put("safeBottomMargin", rec.safeBottomMargin)
                     put("quietMode", rec.quietMode)
                     put("layoutModeId", rec.layoutModeId)
+                    put("reverseOrder", rec.reverseOrder)
                     put("maintActionId", rec.maintActionId)
                     put("maintInkGroupId", rec.maintInkGroupId)
                     put("maintProtocolId", rec.maintProtocolId)
@@ -161,6 +163,7 @@ object QueuePersistence {
                         safeBottomMargin = obj.optBoolean("safeBottomMargin", true),
                         quietMode = obj.optBoolean("quietMode", false),
                         layoutModeId = obj.optString("layoutModeId", "single"),
+                        reverseOrder = obj.optBoolean("reverseOrder", false),
                         maintActionId = obj.optString("maintActionId", ""),
                         maintInkGroupId = obj.optString("maintInkGroupId", ""),
                         maintProtocolId = obj.optString("maintProtocolId", ""),

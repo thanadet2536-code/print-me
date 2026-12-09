@@ -155,6 +155,12 @@ class PrintMeService : PrintService() {
         } else {
             false
         }
+        val hasExplicitReverseOpt = printJob.hasAdvancedOption(PrintOptionsActivity.OPT_REVERSE_ORDER)
+        val explicitReverseOpt = if (hasExplicitReverseOpt) {
+            printJob.getAdvancedIntOption(PrintOptionsActivity.OPT_REVERSE_ORDER) != 0
+        } else {
+            false
+        }
         val jobTitle = printJob.info.label?.takeIf { it.isNotBlank() } ?: "เอกสารจากระบบ Android"
 
         val cancelFlag = AtomicBoolean(false)
@@ -248,6 +254,11 @@ class PrintMeService : PrintService() {
                         } else {
                             prefs.getSafeBottomMarginForDevice(devKey, profile.defaultSafeBottomMargin)
                         }
+                        val reverseOrder = if (hasExplicitReverseOpt) {
+                            explicitReverseOpt
+                        } else {
+                            prefs.getReverseOrderForDevice(devKey, profile.defaultReverseOrder)
+                        }
                         val effectiveMode = PrintJobCalculator.resolvePrintMode(
                             isColor = wantColor && profile.supportsColor,
                             dpi = if (want600) 600 else 300,
@@ -258,6 +269,7 @@ class PrintMeService : PrintService() {
                             copies = printJob.info.copies.coerceIn(1, 99),
                             safeBottomMargin = safeMargin,
                             quietMode = if (profile.supportsQuietMode) prefs.getQuietMode() else false,
+                            reverseOrder = reverseOrder,
                         )
 
                         openedTransport.onStatus = { status ->

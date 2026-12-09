@@ -87,6 +87,22 @@ class DocumentPrintPipelineTest {
     }
 
     @Test
+    fun resolvePageAndTwoUpSheetOrderSupportsNormalAndReverse() {
+        val fivePages = listOf(0, 1, 2, 3, 4)
+        assertEquals(listOf(0, 1, 2, 3, 4), DocumentPrintPipeline.resolveSinglePageOrder(fivePages, reverseOrder = false))
+        assertEquals(listOf(4, 3, 2, 1, 0), DocumentPrintPipeline.resolveSinglePageOrder(fivePages, reverseOrder = true))
+
+        assertEquals(
+            listOf(listOf(0, 1), listOf(2, 3), listOf(4)),
+            DocumentPrintPipeline.resolveTwoUpSheetOrder(fivePages, reverseOrder = false),
+        )
+        assertEquals(
+            listOf(listOf(4), listOf(2, 3), listOf(0, 1)),
+            DocumentPrintPipeline.resolveTwoUpSheetOrder(fivePages, reverseOrder = true),
+        )
+    }
+
+    @Test
     fun openRendererWithTempFallbackUsesSingleDirectRendererWhenSeekable() {
         val directFd = FakeFd("direct")
         lateinit var createdRenderer: FakeRenderer

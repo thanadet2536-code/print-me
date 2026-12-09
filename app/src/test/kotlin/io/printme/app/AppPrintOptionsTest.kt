@@ -50,19 +50,23 @@ class AppPrintOptionsTest {
     @Test
     fun g2000Mp287AndHpM12aDefaultProfileCapabilities() {
         assertTrue(CanonModelProfile.G2000_G2010.defaultSafeBottomMargin)
+        assertTrue(CanonModelProfile.G2000_G2010.defaultReverseOrder)
         assertEquals(false, CanonModelProfile.MP287.defaultSafeBottomMargin)
+        assertFalse(CanonModelProfile.MP287.defaultReverseOrder)
 
         val hp = CanonModelProfile.HP_LASERJET_PRO_M12A
         assertEquals(PrinterProtocolFamily.HP_ZJSTREAM_Z2, hp.protocolFamily)
         assertFalse(hp.supportsColor)
         assertFalse(hp.supportsQuietMode)
         assertFalse(hp.defaultSafeBottomMargin)
+        assertFalse(hp.defaultReverseOrder)
 
         val epson = CanonModelProfile.EPSON_ECOTANK_L3210
         assertEquals(PrinterProtocolFamily.EPSON_ESCPR, epson.protocolFamily)
         assertTrue(epson.supportsColor)
         assertTrue(epson.supportsQuietMode)
         assertFalse(epson.defaultSafeBottomMargin)
+        assertFalse(epson.defaultReverseOrder)
 
         val fujiXerox = CanonModelProfile.FUJI_XEROX_P115B
         assertEquals(PrinterProtocolFamily.BROTHER_BRLASER, fujiXerox.protocolFamily)
@@ -75,6 +79,7 @@ class AppPrintOptionsTest {
         assertFalse(brotherLaser.supportsColor)
         assertFalse(brotherLaser.supportsQuietMode)
         assertFalse(brotherLaser.defaultSafeBottomMargin)
+        assertFalse(brotherLaser.defaultReverseOrder)
 
         val hp107a = CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
         assertEquals(PrinterProtocolFamily.SAMSUNG_QPDL, hp107a.protocolFamily)
@@ -93,6 +98,7 @@ class AppPrintOptionsTest {
         assertTrue(g3020.supportsColor)
         assertFalse(g3020.supportsQuietMode)
         assertFalse(g3020.defaultSafeBottomMargin)
+        assertFalse(g3020.defaultReverseOrder)
 
         val t500w = CanonModelProfile.BROTHER_INKTANK_T500W
         assertEquals(PrinterProtocolFamily.BROTHER_INKTANK_BRJPC, t500w.protocolFamily)
@@ -111,6 +117,7 @@ class AppPrintOptionsTest {
         assertFalse(capt.supportsColor)
         assertFalse(capt.supportsQuietMode)
         assertFalse(capt.defaultSafeBottomMargin)
+        assertFalse(capt.defaultReverseOrder)
 
         val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
         assertEquals(1, tonerBars.size)
@@ -132,11 +139,18 @@ class AppPrintOptionsTest {
 
         val defaultOptions = PrintOptions()
         assertFalse(defaultOptions.quietMode)
+        assertFalse(defaultOptions.reverseOrder)
         assertEquals(LayoutMode.SINGLE, defaultOptions.layoutMode)
         assertEquals(ScaleMode.FIT, defaultOptions.scaleMode)
 
-        val quietTwoUp = PrintOptions(quietMode = true, layoutMode = LayoutMode.TWO_UP, scaleMode = ScaleMode.FILL)
+        val quietTwoUp = PrintOptions(
+            quietMode = true,
+            layoutMode = LayoutMode.TWO_UP,
+            scaleMode = ScaleMode.FILL,
+            reverseOrder = true,
+        )
         assertTrue(quietTwoUp.quietMode)
+        assertTrue(quietTwoUp.reverseOrder)
         assertEquals(LayoutMode.TWO_UP, quietTwoUp.layoutMode)
         assertEquals(ScaleMode.FILL, quietTwoUp.scaleMode)
     }
@@ -222,9 +236,11 @@ class AppPrintOptionsTest {
             sourceType = "pdf",
             sourceUri = "file:///data/user/0/io.printme.app/no_backup/spool/pdf_1.pdf",
             sourceName = "doc.pdf",
+            reverseOrder = true,
         )
         assertEquals("job-99", persisted.jobId)
         assertEquals(target, persisted.target)
+        assertTrue(persisted.reverseOrder)
 
         val execResult = MaintenanceExecutionResult(lastStatus = null, verifiedByPrinter = false)
         assertNull(execResult.lastStatus)
