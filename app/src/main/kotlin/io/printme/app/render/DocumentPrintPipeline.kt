@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.printme.app.render
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -86,8 +87,8 @@ object DocumentPrintPipeline {
     }
 
     fun queryPdfPageCount(context: Context, uri: Uri): Int {
-        return openSeekablePdf(context, uri) { pfd ->
-            PdfRenderer(pfd).use { it.pageCount }
+        return openPdfRenderer(context, uri) { renderer ->
+            renderer.pageCount
         }
     }
 
@@ -127,67 +128,65 @@ object DocumentPrintPipeline {
                 }
             }
             is PrintSource.PdfUri -> {
-                openSeekablePdf(context, source.uri) { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        val rawCount = renderer.pageCount
-                        rawPageCount = rawCount.coerceAtLeast(1)
-                        val selectedPages = try {
-                            PageRangeParser.parse(options.pageRange, rawCount)
-                                .ifEmpty { (0 until rawCount).toList() }
-                        } catch (_: IllegalArgumentException) {
-                            (0 until rawCount).toList()
+                openPdfRenderer(context, source.uri) { renderer ->
+                    val rawCount = renderer.pageCount
+                    rawPageCount = rawCount.coerceAtLeast(1)
+                    val selectedPages = try {
+                        PageRangeParser.parse(options.pageRange, rawCount)
+                            .ifEmpty { (0 until rawCount).toList() }
+                    } catch (_: IllegalArgumentException) {
+                        (0 until rawCount).toList()
+                    }
+                    val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && rawCount > 1
+                    if (useTwoUp) {
+                        val sheets = selectedPages.chunked(2)
+                        totalPages = sheets.size.coerceAtLeast(1)
+                        val safeSheet = pageIndex.coerceIn(0, max(0, totalPages - 1))
+                        val sheet = sheets.getOrNull(safeSheet)
+                        val firstIdx = sheet?.getOrNull(0)
+                        val secondIdx = sheet?.getOrNull(1)
+                        val (topRect, bottomRect) = splitTwoUpRects(targetRect)
+                        if (firstIdx != null && firstIdx < rawCount) {
+                            renderer.openPage(firstIdx).use { page ->
+                                renderPdfPageToBitmap(
+                                    page = page,
+                                    destBmp = previewBmp,
+                                    destRect = topRect,
+                                    maxW = outW,
+                                    maxH = outH,
+                                    options = options,
+                                    renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                )
+                            }
                         }
-                        val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && rawCount > 1
-                        if (useTwoUp) {
-                            val sheets = selectedPages.chunked(2)
-                            totalPages = sheets.size.coerceAtLeast(1)
-                            val safeSheet = pageIndex.coerceIn(0, max(0, totalPages - 1))
-                            val sheet = sheets.getOrNull(safeSheet)
-                            val firstIdx = sheet?.getOrNull(0)
-                            val secondIdx = sheet?.getOrNull(1)
-                            val (topRect, bottomRect) = splitTwoUpRects(targetRect)
-                            if (firstIdx != null && firstIdx < rawCount) {
-                                renderer.openPage(firstIdx).use { page ->
-                                    renderPdfPageToBitmap(
-                                        page = page,
-                                        destBmp = previewBmp,
-                                        destRect = topRect,
-                                        maxW = outW,
-                                        maxH = outH,
-                                        options = options,
-                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
-                                    )
-                                }
+                        if (secondIdx != null && secondIdx < rawCount) {
+                            renderer.openPage(secondIdx).use { page ->
+                                renderPdfPageToBitmap(
+                                    page = page,
+                                    destBmp = previewBmp,
+                                    destRect = bottomRect,
+                                    maxW = outW,
+                                    maxH = outH,
+                                    options = options,
+                                    renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                )
                             }
-                            if (secondIdx != null && secondIdx < rawCount) {
-                                renderer.openPage(secondIdx).use { page ->
-                                    renderPdfPageToBitmap(
-                                        page = page,
-                                        destBmp = previewBmp,
-                                        destRect = bottomRect,
-                                        maxW = outW,
-                                        maxH = outH,
-                                        options = options,
-                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
-                                    )
-                                }
-                            }
-                        } else {
-                            totalPages = selectedPages.size.coerceAtLeast(1)
-                            val safeIdx = pageIndex.coerceIn(0, max(0, totalPages - 1))
-                            val targetPage = selectedPages.getOrNull(safeIdx)
-                            if (targetPage != null && targetPage < rawCount) {
-                                renderer.openPage(targetPage).use { page ->
-                                    renderPdfPageToBitmap(
-                                        page = page,
-                                        destBmp = previewBmp,
-                                        destRect = targetRect,
-                                        maxW = outW,
-                                        maxH = outH,
-                                        options = options,
-                                        renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
-                                    )
-                                }
+                        }
+                    } else {
+                        totalPages = selectedPages.size.coerceAtLeast(1)
+                        val safeIdx = pageIndex.coerceIn(0, max(0, totalPages - 1))
+                        val targetPage = selectedPages.getOrNull(safeIdx)
+                        if (targetPage != null && targetPage < rawCount) {
+                            renderer.openPage(targetPage).use { page ->
+                                renderPdfPageToBitmap(
+                                    page = page,
+                                    destBmp = previewBmp,
+                                    destRect = targetRect,
+                                    maxW = outW,
+                                    maxH = outH,
+                                    options = options,
+                                    renderMode = PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                                )
                             }
                         }
                     }
@@ -349,18 +348,18 @@ object DocumentPrintPipeline {
         )
     }
 
-    private fun computePdfTotalSheetsHint(pfd: ParcelFileDescriptor, options: PrintOptions): Int =
-        PdfRenderer(pfd).use { renderer ->
-            val pages = try {
-                PageRangeParser.parse(options.pageRange, renderer.pageCount)
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            }
-            val copies = options.copies.coerceIn(1, 99)
-            val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
-            val sheetsPerCopy = if (useTwoUp) (pages.size + 1) / 2 else pages.size
-            sheetsPerCopy * copies
+    internal fun computePdfTotalSheetsHint(pageCount: Int, options: PrintOptions): Int {
+        if (pageCount <= 0) return 0
+        val pages = try {
+            PageRangeParser.parse(options.pageRange, pageCount)
+        } catch (_: IllegalArgumentException) {
+            emptyList()
         }
+        val copies = options.copies.coerceIn(1, 99)
+        val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && pageCount > 1
+        val sheetsPerCopy = if (useTwoUp) (pages.size + 1) / 2 else pages.size
+        return sheetsPerCopy * copies
+    }
 
     /**
      * Streams a print source through the selected [PageRasterEncoder] in constant-RAM 256-line horizontal bands.
@@ -379,30 +378,19 @@ object DocumentPrintPipeline {
     ) {
         val copies = options.copies.coerceIn(1, 99)
         if (source is PrintSource.PdfUri) {
-            openSeekablePdf(context, source.uri) { pfd ->
-                val hint = computePdfTotalSheetsHint(pfd, options)
-                val encoder = createEncoder(
+            openPdfRenderer(context, source.uri) { renderer ->
+                streamPdfJob(
+                    renderer = renderer,
                     out = out,
                     profile = profile,
                     options = options,
+                    requestedPageRanges = emptyList(),
                     onSync = onSync,
-                    totalPagesHint = hint,
                     captChannel = captChannel,
                     captVariant = captVariant,
-                )
-                val targetRect = computeTargetRect(encoder, options)
-                encoder.startJob()
-                streamPdfFromFd(
-                    pfd = pfd,
-                    encoder = encoder,
-                    options = options,
-                    targetRect = targetRect,
                     onProgress = onProgress,
                     cancelled = cancelled,
                 )
-                if (!cancelled()) {
-                    encoder.endJob()
-                }
             }
             return
         }
@@ -585,50 +573,81 @@ object DocumentPrintPipeline {
                     input.copyTo(fileOut, bufferSize = 32768)
                 }
             }
-            ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { seekable ->
-                val resolvedRange = if (options.pageRange.isBlank() && requestedPageRanges.isNotEmpty()) {
-                    PdfRenderer(seekable).use { renderer ->
-                        PageRangeParser.resolveSystemPrintPageRange(requestedPageRanges, renderer.pageCount)
-                    }
-                } else {
-                    options.pageRange
-                }
-                val effectiveOptions = if (resolvedRange != options.pageRange) {
-                    options.copy(pageRange = resolvedRange)
-                } else {
-                    options
-                }
-                val hint = computePdfTotalSheetsHint(seekable, effectiveOptions)
-                val encoder = createEncoder(
+            openPdfRendererFromFile(tempFile) { renderer ->
+                streamPdfJob(
+                    renderer = renderer,
                     out = out,
                     profile = profile,
-                    options = effectiveOptions,
+                    options = options,
+                    requestedPageRanges = requestedPageRanges,
                     onSync = onSync,
-                    totalPagesHint = hint,
                     captChannel = captChannel,
                     captVariant = captVariant,
-                )
-                val targetRect = computeTargetRect(encoder, effectiveOptions)
-                encoder.startJob()
-                streamPdfFromFd(
-                    pfd = seekable,
-                    encoder = encoder,
-                    options = effectiveOptions,
-                    targetRect = targetRect,
                     onProgress = onProgress,
                     cancelled = cancelled,
                 )
-                if (!cancelled()) {
-                    encoder.endJob()
-                }
             }
         } finally {
             tempFile.delete()
         }
     }
 
-    private fun streamPdfFromFd(
-        pfd: ParcelFileDescriptor,
+    private fun streamPdfJob(
+        renderer: PdfRenderer,
+        out: OutputStream,
+        profile: CanonModelProfile,
+        options: PrintOptions,
+        requestedPageRanges: List<IntRange>,
+        onSync: ((String) -> Unit)?,
+        captChannel: CaptPacketChannel?,
+        captVariant: CanonCaptModelVariant,
+        onProgress: (Int, Int, String) -> Unit,
+        cancelled: () -> Boolean,
+    ) {
+        val pageCount = renderer.pageCount
+        val resolvedRange = if (options.pageRange.isBlank() && requestedPageRanges.isNotEmpty()) {
+            PageRangeParser.resolveSystemPrintPageRange(requestedPageRanges, pageCount)
+        } else {
+            options.pageRange
+        }
+        val effectiveOptions = if (resolvedRange != options.pageRange) {
+            options.copy(pageRange = resolvedRange)
+        } else {
+            options
+        }
+        val pages = PageRangeParser.parse(effectiveOptions.pageRange, pageCount)
+        if (pages.isEmpty()) {
+            throw IOException("ไม่พบหน้าเอกสารที่ตรงกับช่วงที่ระบุ")
+        }
+        val hint = computePdfTotalSheetsHint(pageCount, effectiveOptions)
+        val encoder = createEncoder(
+            out = out,
+            profile = profile,
+            options = effectiveOptions,
+            onSync = onSync,
+            totalPagesHint = hint,
+            captChannel = captChannel,
+            captVariant = captVariant,
+        )
+        val targetRect = computeTargetRect(encoder, effectiveOptions)
+        encoder.startJob()
+        streamPdfFromRenderer(
+            renderer = renderer,
+            pages = pages,
+            encoder = encoder,
+            options = effectiveOptions,
+            targetRect = targetRect,
+            onProgress = onProgress,
+            cancelled = cancelled,
+        )
+        if (!cancelled()) {
+            encoder.endJob()
+        }
+    }
+
+    private fun streamPdfFromRenderer(
+        renderer: PdfRenderer,
+        pages: List<Int>,
         encoder: PageRasterEncoder,
         options: PrintOptions,
         targetRect: RectF,
@@ -640,156 +659,150 @@ object DocumentPrintPipeline {
         val bandBitmap = Bitmap.createBitmap(areaW, BAND_HEIGHT, Bitmap.Config.ARGB_8888)
         val rowBuf = IntArray(areaW)
         try {
-            PdfRenderer(pfd).use { renderer ->
-                val pages = PageRangeParser.parse(options.pageRange, renderer.pageCount)
-                if (pages.isEmpty()) {
-                    throw IOException("ไม่พบหน้าเอกสารที่ตรงกับช่วงที่ระบุ")
-                }
-                val copies = options.copies.coerceIn(1, 99)
-                val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
+            val copies = options.copies.coerceIn(1, 99)
+            val useTwoUp = options.layoutMode == LayoutMode.TWO_UP && renderer.pageCount > 1
 
-                if (!useTwoUp) {
-                    val totalJobs = pages.size * copies
-                    var jobIdx = 0
-                    for (copy in 1..copies) {
-                        for (pageIndex in pages) {
-                            if (cancelled()) return
-                            jobIdx++
-                            onProgress(jobIdx, totalJobs, "กำลังพิมพ์หน้า ${pageIndex + 1} (แผ่นที่ $jobIdx/$totalJobs)")
-                            renderer.openPage(pageIndex).use { page ->
-                                val baseMatrix = computeTransformMatrix(
-                                    srcW = page.width.toFloat(),
-                                    srcH = page.height.toFloat(),
-                                    target = targetRect,
-                                    rotationDegrees = options.rotationDegrees,
-                                    scaleMode = options.scaleMode,
+            if (!useTwoUp) {
+                val totalJobs = pages.size * copies
+                var jobIdx = 0
+                for (copy in 1..copies) {
+                    for (pageIndex in pages) {
+                        if (cancelled()) return
+                        jobIdx++
+                        onProgress(jobIdx, totalJobs, "กำลังพิมพ์หน้า ${pageIndex + 1} (แผ่นที่ $jobIdx/$totalJobs)")
+                        renderer.openPage(pageIndex).use { page ->
+                            val baseMatrix = computeTransformMatrix(
+                                srcW = page.width.toFloat(),
+                                srcH = page.height.toFloat(),
+                                target = targetRect,
+                                rotationDegrees = options.rotationDegrees,
+                                scaleMode = options.scaleMode,
+                            )
+                            encoder.beginPage()
+                            var bandTop = 0
+                            while (bandTop < areaH) {
+                                if (cancelled()) return
+                                val bandH = min(BAND_HEIGHT, areaH - bandTop)
+                                bandBitmap.eraseColor(Color.WHITE)
+                                val bandMatrix = Matrix(baseMatrix)
+                                bandMatrix.postTranslate(0f, -bandTop.toFloat())
+                                val clipRect = android.graphics.Rect(
+                                    targetRect.left.toInt().coerceIn(0, areaW),
+                                    (targetRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                    targetRect.right.toInt().coerceIn(0, areaW),
+                                    (targetRect.bottom - bandTop).toInt().coerceIn(0, bandH),
                                 )
-                                encoder.beginPage()
-                                var bandTop = 0
-                                while (bandTop < areaH) {
-                                    if (cancelled()) return
-                                    val bandH = min(BAND_HEIGHT, areaH - bandTop)
-                                    bandBitmap.eraseColor(Color.WHITE)
-                                    val bandMatrix = Matrix(baseMatrix)
-                                    bandMatrix.postTranslate(0f, -bandTop.toFloat())
-                                    val clipRect = android.graphics.Rect(
-                                        targetRect.left.toInt().coerceIn(0, areaW),
-                                        (targetRect.top - bandTop).toInt().coerceIn(0, bandH),
-                                        targetRect.right.toInt().coerceIn(0, areaW),
-                                        (targetRect.bottom - bandTop).toInt().coerceIn(0, bandH),
-                                    )
-                                    if (clipRect.width() > 0 && clipRect.height() > 0) {
-                                        page.render(bandBitmap, clipRect, bandMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                    }
-                                    for (localY in 0 until bandH) {
-                                        bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
-                                        encoder.addArgbLine(rowBuf, 0, areaW)
-                                    }
-                                    bandTop += bandH
+                                if (clipRect.width() > 0 && clipRect.height() > 0) {
+                                    page.render(bandBitmap, clipRect, bandMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                 }
-                                encoder.endPage()
+                                for (localY in 0 until bandH) {
+                                    bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
+                                    encoder.addArgbLine(rowBuf, 0, areaW)
+                                }
+                                bandTop += bandH
                             }
+                            encoder.endPage()
                         }
                     }
-                } else {
-                    val sheets = pages.chunked(2)
-                    val totalJobs = sheets.size * copies
-                    val (topRect, bottomRect) = splitTwoUpRects(targetRect)
-                    var jobIdx = 0
-                    for (copy in 1..copies) {
-                        for (sheet in sheets) {
-                            if (cancelled()) return
-                            jobIdx++
-                            val firstIdx = sheet[0]
-                            val secondIdx = sheet.getOrNull(1)
-                            val pageLabel = if (secondIdx != null) {
-                                "หน้า ${firstIdx + 1}-${secondIdx + 1}"
-                            } else {
-                                "หน้า ${firstIdx + 1}"
-                            }
-                            onProgress(jobIdx, totalJobs, "กำลังพิมพ์ $pageLabel (แผ่นที่ $jobIdx/$totalJobs)")
+                }
+            } else {
+                val sheets = pages.chunked(2)
+                val totalJobs = sheets.size * copies
+                val (topRect, bottomRect) = splitTwoUpRects(targetRect)
+                var jobIdx = 0
+                for (copy in 1..copies) {
+                    for (sheet in sheets) {
+                        if (cancelled()) return
+                        jobIdx++
+                        val firstIdx = sheet[0]
+                        val secondIdx = sheet.getOrNull(1)
+                        val pageLabel = if (secondIdx != null) {
+                            "หน้า ${firstIdx + 1}-${secondIdx + 1}"
+                        } else {
+                            "หน้า ${firstIdx + 1}"
+                        }
+                        onProgress(jobIdx, totalJobs, "กำลังพิมพ์ $pageLabel (แผ่นที่ $jobIdx/$totalJobs)")
 
-                            var page1: PdfRenderer.Page? = null
-                            var page2: PdfRenderer.Page? = null
-                            try {
-                                page1 = renderer.openPage(firstIdx)
-                                val topMatrix = computeTransformMatrix(
-                                    srcW = page1.width.toFloat(),
-                                    srcH = page1.height.toFloat(),
-                                    target = topRect,
-                                    rotationDegrees = options.rotationDegrees,
-                                    scaleMode = options.scaleMode,
+                        var page1: PdfRenderer.Page? = null
+                        var page2: PdfRenderer.Page? = null
+                        try {
+                            page1 = renderer.openPage(firstIdx)
+                            val topMatrix = computeTransformMatrix(
+                                srcW = page1.width.toFloat(),
+                                srcH = page1.height.toFloat(),
+                                target = topRect,
+                                rotationDegrees = options.rotationDegrees,
+                                scaleMode = options.scaleMode,
+                            )
+                            var botMatrix: Matrix? = null
+
+                            encoder.beginPage()
+                            var bandTop = 0
+                            while (bandTop < areaH) {
+                                if (cancelled()) return
+                                val bandH = min(BAND_HEIGHT, areaH - bandTop)
+                                bandBitmap.eraseColor(Color.WHITE)
+
+                                val topClip = android.graphics.Rect(
+                                    topRect.left.toInt().coerceIn(0, areaW),
+                                    (topRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                    topRect.right.toInt().coerceIn(0, areaW),
+                                    (topRect.bottom - bandTop).toInt().coerceIn(0, bandH),
                                 )
-                                var botMatrix: Matrix? = null
+                                val currentP1 = page1
+                                if (currentP1 != null && topClip.width() > 0 && topClip.height() > 0) {
+                                    val bandTopMatrix = Matrix(topMatrix)
+                                    bandTopMatrix.postTranslate(0f, -bandTop.toFloat())
+                                    currentP1.render(bandBitmap, topClip, bandTopMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                }
 
-                                encoder.beginPage()
-                                var bandTop = 0
-                                while (bandTop < areaH) {
-                                    if (cancelled()) return
-                                    val bandH = min(BAND_HEIGHT, areaH - bandTop)
-                                    bandBitmap.eraseColor(Color.WHITE)
-
-                                    val topClip = android.graphics.Rect(
-                                        topRect.left.toInt().coerceIn(0, areaW),
-                                        (topRect.top - bandTop).toInt().coerceIn(0, bandH),
-                                        topRect.right.toInt().coerceIn(0, areaW),
-                                        (topRect.bottom - bandTop).toInt().coerceIn(0, bandH),
+                                if (secondIdx != null) {
+                                    val botClip = android.graphics.Rect(
+                                        bottomRect.left.toInt().coerceIn(0, areaW),
+                                        (bottomRect.top - bandTop).toInt().coerceIn(0, bandH),
+                                        bottomRect.right.toInt().coerceIn(0, areaW),
+                                        (bottomRect.bottom - bandTop).toInt().coerceIn(0, bandH),
                                     )
-                                    val currentP1 = page1
-                                    if (currentP1 != null && topClip.width() > 0 && topClip.height() > 0) {
-                                        val bandTopMatrix = Matrix(topMatrix)
-                                        bandTopMatrix.postTranslate(0f, -bandTop.toFloat())
-                                        currentP1.render(bandBitmap, topClip, bandTopMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                    }
-
-                                    if (secondIdx != null) {
-                                        val botClip = android.graphics.Rect(
-                                            bottomRect.left.toInt().coerceIn(0, areaW),
-                                            (bottomRect.top - bandTop).toInt().coerceIn(0, bandH),
-                                            bottomRect.right.toInt().coerceIn(0, areaW),
-                                            (bottomRect.bottom - bandTop).toInt().coerceIn(0, bandH),
-                                        )
-                                        if (botClip.width() > 0 && botClip.height() > 0) {
-                                            try {
-                                                page1?.close()
-                                            } catch (_: Exception) {
-                                            }
-                                            page1 = null
-                                            val currentP2 = page2 ?: renderer.openPage(secondIdx).also { p2 ->
-                                                page2 = p2
-                                                botMatrix = computeTransformMatrix(
-                                                    srcW = p2.width.toFloat(),
-                                                    srcH = p2.height.toFloat(),
-                                                    target = bottomRect,
-                                                    rotationDegrees = options.rotationDegrees,
-                                                    scaleMode = options.scaleMode,
-                                                )
-                                            }
-                                            val activeBotMatrix = botMatrix
-                                            if (activeBotMatrix != null) {
-                                                val bandBotMatrix = Matrix(activeBotMatrix)
-                                                bandBotMatrix.postTranslate(0f, -bandTop.toFloat())
-                                                currentP2.render(bandBitmap, botClip, bandBotMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                            }
+                                    if (botClip.width() > 0 && botClip.height() > 0) {
+                                        try {
+                                            page1?.close()
+                                        } catch (_: Exception) {
+                                        }
+                                        page1 = null
+                                        val currentP2 = page2 ?: renderer.openPage(secondIdx).also { p2 ->
+                                            page2 = p2
+                                            botMatrix = computeTransformMatrix(
+                                                srcW = p2.width.toFloat(),
+                                                srcH = p2.height.toFloat(),
+                                                target = bottomRect,
+                                                rotationDegrees = options.rotationDegrees,
+                                                scaleMode = options.scaleMode,
+                                            )
+                                        }
+                                        val activeBotMatrix = botMatrix
+                                        if (activeBotMatrix != null) {
+                                            val bandBotMatrix = Matrix(activeBotMatrix)
+                                            bandBotMatrix.postTranslate(0f, -bandTop.toFloat())
+                                            currentP2.render(bandBitmap, botClip, bandBotMatrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                         }
                                     }
+                                }
 
-                                    for (localY in 0 until bandH) {
-                                        bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
-                                        encoder.addArgbLine(rowBuf, 0, areaW)
-                                    }
-                                    bandTop += bandH
+                                for (localY in 0 until bandH) {
+                                    bandBitmap.getPixels(rowBuf, 0, areaW, 0, localY, areaW, 1)
+                                    encoder.addArgbLine(rowBuf, 0, areaW)
                                 }
-                                encoder.endPage()
-                            } finally {
-                                try {
-                                    page1?.close()
-                                } catch (_: Exception) {
-                                }
-                                try {
-                                    page2?.close()
-                                } catch (_: Exception) {
-                                }
+                                bandTop += bandH
+                            }
+                            encoder.endPage()
+                        } finally {
+                            try {
+                                page1?.close()
+                            } catch (_: Exception) {
+                            }
+                            try {
+                                page2?.close()
+                            } catch (_: Exception) {
                             }
                         }
                     }
@@ -982,37 +995,110 @@ object DocumentPrintPipeline {
         return m
     }
 
-    private inline fun <T> openSeekablePdf(
-        context: Context,
-        uri: Uri,
-        block: (ParcelFileDescriptor) -> T,
+    internal fun <F : AutoCloseable, R : AutoCloseable, T> openRendererWithTempFallback(
+        isFileUri: Boolean,
+        openDirectFd: () -> F?,
+        createRenderer: (F) -> R,
+        openTempFd: () -> F,
+        cleanupTemp: () -> Unit,
+        block: (R) -> T,
     ): T {
-        var tempFile: File? = null
-        return try {
-            val direct = try {
-                context.contentResolver.openFileDescriptor(uri, "r")
-            } catch (_: Exception) {
-                null
-            }
-            if (direct != null) {
-                // Verify seekability by testing file descriptor via temp copy fallback if needed
+        val direct = openDirectFd()
+        if (direct != null) {
+            val renderer = try {
+                createRenderer(direct)
+            } catch (e: SecurityException) {
                 try {
-                    return direct.use { block(it) }
-                } catch (e: IOException) {
-                    // Non-seekable pipe FD from some content providers; fall through to temp copy
-                } catch (e: SecurityException) {
+                    direct.close()
+                } catch (_: Exception) {
+                }
+                throw e
+            } catch (e: Exception) {
+                try {
+                    direct.close()
+                } catch (_: Exception) {
+                }
+                if (isFileUri) {
                     throw e
                 }
+                null
+            } catch (t: Throwable) {
+                try {
+                    direct.close()
+                } catch (_: Exception) {
+                }
+                throw t
             }
-            val tmp = File.createTempFile("pdf_view_", ".pdf", context.cacheDir)
-            tempFile = tmp
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tmp).use { out -> input.copyTo(out, 32768) }
-            } ?: throw IOException("ไม่สามารถอ่านไฟล์ PDF ได้")
-            ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).use { block(it) }
-        } finally {
-            tempFile?.delete()
+            if (renderer != null) {
+                return renderer.use(block)
+            }
         }
+        return try {
+            val tempFd = openTempFd()
+            val renderer = try {
+                createRenderer(tempFd)
+            } catch (t: Throwable) {
+                try {
+                    tempFd.close()
+                } catch (_: Exception) {
+                }
+                throw t
+            }
+            renderer.use(block)
+        } finally {
+            cleanupTemp()
+        }
+    }
+
+    private fun <T> openPdfRenderer(
+        context: Context,
+        uri: Uri,
+        block: (PdfRenderer) -> T,
+    ): T {
+        var tempFile: File? = null
+        return openRendererWithTempFallback(
+            isFileUri = uri.scheme == ContentResolver.SCHEME_FILE,
+            openDirectFd = {
+                try {
+                    context.contentResolver.openFileDescriptor(uri, "r")
+                } catch (e: SecurityException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            },
+            createRenderer = { pfd -> PdfRenderer(pfd) },
+            openTempFd = {
+                val tmp = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val f = File.createTempFile("pdf_view_", ".pdf", context.cacheDir)
+                    tempFile = f
+                    FileOutputStream(f).use { out -> input.copyTo(out, 32768) }
+                    f
+                } ?: throw IOException("ไม่สามารถอ่านไฟล์ PDF ได้")
+                ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
+            },
+            cleanupTemp = {
+                tempFile?.delete()
+            },
+            block = block,
+        )
+    }
+
+    private fun <T> openPdfRendererFromFile(
+        file: File,
+        block: (PdfRenderer) -> T,
+    ): T {
+        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+            PdfRenderer(pfd)
+        } catch (t: Throwable) {
+            try {
+                pfd.close()
+            } catch (_: Exception) {
+            }
+            throw t
+        }
+        return renderer.use(block)
     }
 
     private fun decodeOrientedBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap =
