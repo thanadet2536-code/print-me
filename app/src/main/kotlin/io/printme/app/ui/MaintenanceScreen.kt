@@ -152,6 +152,7 @@ fun MaintenanceScreen(
     val isCaptStatus = resolvedProtocol == MaintenanceProtocol.CANON_CAPT_STATUS
     val isBrotherPjl = resolvedProtocol == MaintenanceProtocol.BROTHER_PJL
     val isEpsonRemote = resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE
+    val isHpPcl3Gui = resolvedProtocol == MaintenanceProtocol.HP_PCL3GUI_PML
     var guideExpanded by rememberSaveable(activePrinter?.deviceKey, resolvedProtocol) {
         mutableStateOf(activePrinter == null || isLaser || isBrotherPjl || isNcceUnsupported)
     }
@@ -391,7 +392,11 @@ fun MaintenanceScreen(
                 val nozzleSupported = CanonMaintenance.isActionSupported(MaintenanceAction.NOZZLE_CHECK, resolvedProtocol)
                 MaintenanceActionCard(
                     title = "ตรวจหัวพิมพ์",
-                    subtitle = "ใส่กระดาษ A4 1 แผ่น พิมพ์ลายทดสอบเพื่อดูว่าเส้นหมึกขาดหรือไม่ ใช้ประมาณ ${MaintenanceAction.NOZZLE_CHECK.estimatedSeconds} วินาที",
+                    subtitle = if (isHpPcl3Gui) {
+                        "HP Ink Tank กดปุ่มถ่ายเอกสารสี (Start Copy Color) ค้าง 3 วินาทีบนเครื่อง หรือสั่งพิมพ์ 'หน้าทดสอบ' จากแท็บพิมพ์"
+                    } else {
+                        "ใส่กระดาษ A4 1 แผ่น พิมพ์ลายทดสอบเพื่อดูว่าเส้นหมึกขาดหรือไม่ ใช้ประมาณ ${MaintenanceAction.NOZZLE_CHECK.estimatedSeconds} วินาที"
+                    },
                     buttonLabel = "พิมพ์ลายทดสอบ",
                     icon = Icons.Default.Print,
                     enabled = nozzleSupported,
@@ -401,7 +406,7 @@ fun MaintenanceScreen(
                     },
                 )
 
-                if (!isEpsonRemote) {
+                if (!isEpsonRemote && !isHpPcl3Gui) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             "กลุ่มหมึกสำหรับล้างหัวพิมพ์",
@@ -430,10 +435,10 @@ fun MaintenanceScreen(
                 val cleanRegularSupported = CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_REGULAR, resolvedProtocol)
                 MaintenanceActionCard(
                     title = "ล้างหัวพิมพ์ปกติ",
-                    subtitle = if (isEpsonRemote) {
-                        "ใช้เมื่อเส้นขาดเล็กน้อย ล้างทุกสีในประมาณ 1–2 นาที"
-                    } else {
-                        "ใช้เมื่อเส้นขาดเล็กน้อย ใช้เวลาประมาณ 1 นาที"
+                    subtitle = when {
+                        isHpPcl3Gui -> "ส่งคำสั่ง PML ล้างหัวพิมพ์ระดับ 1 (ทุกหัวพิมพ์) ใช้เวลาประมาณ 1 นาที"
+                        isEpsonRemote -> "ใช้เมื่อเส้นขาดเล็กน้อย ล้างทุกสีในประมาณ 1–2 นาที"
+                        else -> "ใช้เมื่อเส้นขาดเล็กน้อย ใช้เวลาประมาณ 1 นาที"
                     },
                     buttonLabel = "เริ่มล้างปกติ",
                     icon = Icons.Default.CleaningServices,
@@ -485,7 +490,7 @@ fun MaintenanceScreen(
 
                 Text(
                     when {
-                        isEpsonRemote -> "ดูแลจากปุ่มหน้าเครื่อง"
+                        isEpsonRemote || isHpPcl3Gui -> "ดูแลจากปุ่มหน้าเครื่อง"
                         !quietOnSupported && !quietOffSupported -> "การป้อนกระดาษและแผ่นรอง"
                         else -> "การป้อนกระดาษและโหมดเงียบ"
                     },
@@ -506,10 +511,10 @@ fun MaintenanceScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                if (isEpsonRemote) {
-                                    "เครื่องพิมพ์ Epson EcoTank สามารถกดปุ่ม Stop (สามเหลี่ยมสีแดง) หน้าเครื่องเพื่อเช็กหัวพิมพ์/ล้างหัวพิมพ์ รวมถึงตั้งโหมดพิมพ์เงียบรายชิ้นงานในหน้าตั้งค่าการพิมพ์ได้"
-                                } else {
-                                    "เครื่องพิมพ์รุ่นนี้สั่งล้างลูกยางดึงกระดาษ (เลข 6), เช็ดแผ่นรองรางกระดาษ (เลข 7) และโหมดเงียบได้จากปุ่มบนตัวเครื่องโดยตรง"
+                                when {
+                                    isHpPcl3Gui -> "HP Ink Tank 315 กดปุ่มถ่ายเอกสารสี (Start Copy Color) ค้าง 3 วินาทีเพื่อพิมพ์หน้าเช็กคุณภาพหัวพิมพ์ หรือกด Cancel ค้าง 3 วินาทีเพื่อพิมพ์รายงานสถานะเครื่อง"
+                                    isEpsonRemote -> "เครื่องพิมพ์ Epson EcoTank สามารถกดปุ่ม Stop (สามเหลี่ยมสีแดง) หน้าเครื่องเพื่อเช็กหัวพิมพ์/ล้างหัวพิมพ์ รวมถึงตั้งโหมดพิมพ์เงียบรายชิ้นงานในหน้าตั้งค่าการพิมพ์ได้"
+                                    else -> "เครื่องพิมพ์รุ่นนี้สั่งล้างลูกยางดึงกระดาษ (เลข 6), เช็ดแผ่นรองรางกระดาษ (เลข 7) และโหมดเงียบได้จากปุ่มบนตัวเครื่องโดยตรง"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -522,7 +527,13 @@ fun MaintenanceScreen(
                             ) {
                                 Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isEpsonRemote) "ดูคู่มือปุ่มกด & ไฟเตือน Epson L3210" else "ดูวิธีกดปุ่มหน้าเครื่อง (เลข 6 / เลข 7)")
+                                Text(
+                                    when {
+                                        isHpPcl3Gui -> "ดูคู่มือปุ่มกด & รหัสหน้าจอ HP Ink Tank 315"
+                                        isEpsonRemote -> "ดูคู่มือปุ่มกด & ไฟเตือน Epson L3210"
+                                        else -> "ดูวิธีกดปุ่มหน้าเครื่อง (เลข 6 / เลข 7)"
+                                    },
+                                )
                             }
                         }
                     }
@@ -800,6 +811,14 @@ fun MaintenanceScreen(
                                     },
                                     label = { Text("Canon LBP2900 / LBP6000") },
                                 )
+                                FilterChip(
+                                    selected = fallbackGuideProfile == CanonModelProfile.HP_INK_TANK_315,
+                                    onClick = {
+                                        fallbackGuideProfile = CanonModelProfile.HP_INK_TANK_315
+                                        fallbackGuideModelHint = "HP Ink Tank 315"
+                                    },
+                                    label = { Text("HP Ink Tank 315") },
+                                )
                             }
                         }
 
@@ -859,6 +878,10 @@ fun MaintenanceScreen(
                                 PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> listOf(
                                     MaintenanceProtocol.AUTO,
                                     MaintenanceProtocol.HP_PJL,
+                                )
+                                PrinterProtocolFamily.HP_PCL3GUI2 -> listOf(
+                                    MaintenanceProtocol.AUTO,
+                                    MaintenanceProtocol.HP_PCL3GUI_PML,
                                 )
                                 PrinterProtocolFamily.BROTHER_BRLASER,
                                 PrinterProtocolFamily.SAMSUNG_QPDL,
@@ -1111,7 +1134,7 @@ private fun LiveTelemetryCard(
                     )
                     if (!isLaser) {
                         Text(
-                            "หมายเหตุรุ่นแทงก์ (Canon G-Series / Epson EcoTank / Brother InkTank): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
+                            "หมายเหตุรุ่นแทงก์ (Canon G-Series / HP Ink Tank / Epson EcoTank / Brother InkTank): กรุณาดูระดับน้ำหมึกจริงที่ช่องใสหน้าเครื่องประกอบด้วย",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

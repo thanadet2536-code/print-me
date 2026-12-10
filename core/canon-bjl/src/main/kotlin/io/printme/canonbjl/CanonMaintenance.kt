@@ -12,6 +12,7 @@ enum class MaintenanceProtocol(val id: String, val displayName: String) {
     IVEC_XML("ivec_xml", "IVEC XML (รุ่นใหม่ G2010 / G1010 / G3010 / TS3100)"),
     BJL_CLASSIC("bjl_classic", "Canon BJL (รุ่น MP287 / G2000 / G1000 / MG2500)"),
     HP_PJL("hp_pjl", "HP PJL (LaserJet Pro M12a / M12w / P1102)"),
+    HP_PCL3GUI_PML("hp_pcl3gui_pml", "HP PCL3GUI / PML (Ink Tank 315 / 310 / 415 / Smart Tank)"),
     LASER_PJL("laser_pjl", "PJL มาตรฐาน (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e)"),
     BROTHER_PJL("brother_pjl", "Brother InkTank PJL Status (DCP-T500W / T420W / T520W)"),
     CANON_CAPT_STATUS("canon_capt", "Canon CAPT Extended Status (LBP2900 / LBP3000 / LBP6000)"),
@@ -76,7 +77,7 @@ data class HardwareMaintenanceGuide(
 /**
  * Dual-protocol Canon maintenance command builder (`IVEC_XML` / `cmdtocanonij3` and
  * `BJL_CLASSIC` / `cmdtocanonij2`), laser PJL status polling (`HP_PJL` / `LASER_PJL`),
- * Epson Remote Mode (`EPSON_REMOTE`), plus Thai hardware cheat sheets.
+ * Epson Remote Mode (`EPSON_REMOTE`), HP Ink Tank PML (`HP_PCL3GUI_PML`), plus Thai hardware cheat sheets.
  */
 object CanonMaintenance {
     const val DEEP_CLEAN_REST_MS: Long = 10 * 60 * 1000L
@@ -88,6 +89,10 @@ object CanonMaintenance {
     private val IVEC_MODEL_REGEX = Regex("G[1234][01245]10|E31\\d\\d|TS31\\d\\d", RegexOption.IGNORE_CASE)
     private val NCCE_MODEL_REGEX = Regex("G[1234]0[2367]\\d|TS3[34]\\d\\d|TR4[567]\\d\\d", RegexOption.IGNORE_CASE)
     private val HP_LASER_REGEX = Regex("LASERJET.*(?:M12|P1102|P1566|P1606)", RegexOption.IGNORE_CASE)
+    private val HP_INKTANK_REGEX = Regex(
+        "\\b(?:INK\\s*TANK(?:\\s*WIRELESS)?\\s*(?:11\\d|31\\d|41\\d)|SMART\\s*TANK(?:\\s*(?:PLUS|WIRELESS))?\\s*(?:35\\d|45\\d|50\\d|51\\d|53\\d|55\\d|57\\d|61\\d)|DESKJET\\s*GT\\s*58[12]\\d)\\b",
+        RegexOption.IGNORE_CASE,
+    )
     private val EPSON_ECOTANK_REGEX = Regex(
         "ECOTANK|EPSON.*L\\d{3,4}|\\b(?:L(?:120|130|200|210|220|310|36[05]|38[05]|405|455|565)|L111\\d|L12[15]\\d|L31[0156]\\d|L32[0156]\\d|L35[56]\\d|L41[56]\\d|L426\\d|L519\\d|L529\\d|ET-[1234]\\d{3})\\b",
         RegexOption.IGNORE_CASE,
@@ -124,6 +129,11 @@ object CanonMaintenance {
         ) {
             return action == MaintenanceAction.STATUS_REFRESH
         }
+        if (resolvedProtocol == MaintenanceProtocol.HP_PCL3GUI_PML) {
+            return action == MaintenanceAction.STATUS_REFRESH ||
+                action == MaintenanceAction.CLEAN_REGULAR ||
+                action == MaintenanceAction.CLEAN_DEEP
+        }
         if (resolvedProtocol == MaintenanceProtocol.EPSON_REMOTE) {
             return action == MaintenanceAction.STATUS_REFRESH ||
                 action == MaintenanceAction.NOZZLE_CHECK ||
@@ -149,6 +159,18 @@ object CanonMaintenance {
         if (isActionSupported(action, resolvedProtocol)) return null
         if (resolvedProtocol == MaintenanceProtocol.HP_PJL) {
             return "เครื่องพิมพ์ HP LaserJet Pro M12a/M12w ใช้ผงหมึกเลเซอร์ (HP 79A / CF279A) จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ HP PJL และดูคู่มือแก้ไขปัญหาด้านล่าง"
+        }
+        if (resolvedProtocol == MaintenanceProtocol.HP_PCL3GUI_PML) {
+            val hpHint = when (action) {
+                MaintenanceAction.NOZZLE_CHECK -> "ให้กดปุ่มถ่ายเอกสารสี (Start Copy Color) บนตัวเครื่องค้าง 3 วินาทีเพื่อพิมพ์ Print Quality Diagnostic Page หรือสั่งพิมพ์ 'หน้าทดสอบ' จากแท็บพิมพ์"
+                MaintenanceAction.ROLLER_CLEAN,
+                MaintenanceAction.BOTTOM_PLATE_CLEAN,
+                MaintenanceAction.QUIET_MODE_ON,
+                MaintenanceAction.QUIET_MODE_OFF,
+                -> "ให้ดูวิธีดูแลตัวเครื่อง รหัส E3/E4 และปุ่มหน้าเครื่องในคู่มือ HP Ink Tank ด้านล่าง"
+                else -> "โปรดดูคู่มือปุ่มกดหน้าเครื่อง HP Ink Tank ด้านล่าง"
+            }
+            return "HP Ink Tank (PCL3GUI / PML) ไม่รองรับคำสั่ง '${action.displayName}' ผ่าน USB — $hpHint"
         }
         if (resolvedProtocol == MaintenanceProtocol.LASER_PJL) {
             return "เครื่องพิมพ์เลเซอร์ขาวดำ (Fuji Xerox / Brother / HP 107a / Samsung / PCL 5e) ใช้ผงหมึกแห้ง จึงไม่มีคำสั่งล้างหัวพิมพ์หรือโหมดอิงก์เจ็ต '${action.displayName}' — รองรับการอ่านสถานะ PJL และดูคู่มือไฟ LED / แก้กระดาษติดด้านล่าง"
@@ -191,6 +213,9 @@ object CanonMaintenance {
     ): MaintenanceProtocol {
         if (profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2) {
             return MaintenanceProtocol.HP_PJL
+        }
+        if (profile.protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2) {
+            return MaintenanceProtocol.HP_PCL3GUI_PML
         }
         if (profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER ||
             profile.protocolFamily == PrinterProtocolFamily.SAMSUNG_QPDL ||
@@ -239,6 +264,7 @@ object CanonMaintenance {
         if (action == MaintenanceAction.STATUS_REFRESH) {
             return when (resolvedProtocol) {
                 MaintenanceProtocol.HP_PJL,
+                MaintenanceProtocol.HP_PCL3GUI_PML,
                 MaintenanceProtocol.LASER_PJL,
                 MaintenanceProtocol.BROTHER_PJL,
                 -> HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII)
@@ -259,6 +285,19 @@ object CanonMaintenance {
                 unsupportedActionReasonThai(action, effectiveProtocol)
                     ?: "Unsupported maintenance action $action for $effectiveProtocol",
             )
+        }
+
+        if (effectiveProtocol == MaintenanceProtocol.HP_PCL3GUI_PML) {
+            return when (action) {
+                MaintenanceAction.CLEAN_REGULAR ->
+                    HpPcl3Gui2Commands.buildEmbeddedPmlCleanPayload(HpPcl3Gui2Commands.CLEAN_LEVEL_1)
+                MaintenanceAction.CLEAN_DEEP ->
+                    HpPcl3Gui2Commands.buildEmbeddedPmlCleanPayload(HpPcl3Gui2Commands.CLEAN_LEVEL_2)
+                else -> throw IllegalArgumentException(
+                    unsupportedActionReasonThai(action, effectiveProtocol)
+                        ?: "Unsupported maintenance action $action for $effectiveProtocol",
+                )
+            }
         }
 
         if (effectiveProtocol == MaintenanceProtocol.EPSON_REMOTE) {
@@ -656,6 +695,43 @@ object CanonMaintenance {
                         codeOrSignal = "Power Cleaning (ล้างขั้นสูง)",
                         title = "ข้อควรระวังก่อนล้างหมึกขั้นรุนแรง",
                         stepsThai = "การไล่น้ำหมึกแรง (Power Cleaning) ใช้น้ำหมึกจำนวนมากและเพิ่มภาระซับหมึก — ควรตรวจสอบให้หมึกในแทงก์มีเกินครึ่งก่อนทำ และหลังทำต้องพักหัวพิมพ์อย่างน้อย 12 ชั่วโมงก่อนทำซ้ำ",
+                    ),
+                ),
+            )
+        }
+
+        if (profile == CanonModelProfile.HP_INK_TANK_315 ||
+            productId in CanonModelDetector.HP_PCL3GUI2_INKTANK_PIDS ||
+            HP_INKTANK_REGEX.containsMatchIn(modelName)
+        ) {
+            return HardwareMaintenanceGuide(
+                familyTitle = "HP Ink Tank 315 / 310 / 415 / 115 & Smart Tank 500 / 510 (PCL3GUI2)",
+                inkNoteThai = "หมายเหตุหมึก & หัวพิมพ์ HP Ink Tank: ใช้หมึกขวด HP GT51 / GT53 (ดำ) และ GT52 (C/M/Y) คู่กับหัวพิมพ์ถอดเปลี่ยนได้ (M0H51A ดำ / M0H50A สี) — คำเตือนสำคัญ: ห้ามเปิดสลักล็อกหัวพิมพ์สีน้ำเงินด้านในเครื่องหลังเติมหมึกแล้ว (เปิดเฉพาะตอนเปลี่ยนหัวพิมพ์ใหม่หรือขนย้ายระยะไกล) และหมั่นตรวจดูระดับน้ำหมึกผ่านช่องใสหน้าแทงก์ไม่ให้ต่ำกว่าขีดล่าง",
+                entries = listOf(
+                    HardwareGuideEntry(
+                        codeOrSignal = "กดปุ่มถ่ายเอกสารสี (Start Copy Color) ค้าง 3 วินาที",
+                        title = "พิมพ์หน้าทดสอบคุณภาพหัวพิมพ์ (Print Quality Diagnostic Page)",
+                        stepsThai = "ใส่กระดาษ A4 ในถาดด้านหลัง -> กดปุ่ม Start Copy Color (ไอคอนถ่ายเอกสารสี) ค้างไว้ 3 วินาทีแล้วปล่อยนิ้ว เพื่อพิมพ์ตารางเช็กสี C/M/Y/K และแนวหัวพิมพ์",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "กดปุ่มยกเลิก (Cancel / X) ค้าง 3 วินาที",
+                        title = "พิมพ์รายงานสถานะเครื่อง (Printer Status Report)",
+                        stepsThai = "ใส่กระดาษ A4 -> กดปุ่ม Cancel (กากบาท X) ค้างไว้ 3 วินาทีเพื่อพิมพ์ข้อมูลรุ่น, Serial Number และจำนวนหน้าที่พิมพ์สะสม",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "หน้าจอขึ้น E3 / E4",
+                        title = "แคร่หัวพิมพ์ติด (E3) หรือกระดาษติด (E4)",
+                        stepsThai = "• E3 (Carriage Jam): ปิดเครื่องและเปิดฝาหน้า + ฝาช่องหัวพิมพ์ตรวจดูสิ่งกีดขวางหรือเศษกระดาษ (ห้ามเปิดสลักล็อกหัวพิมพ์สีน้ำเงิน) ขยับแคร่เบาๆ แล้วปิดฝา\n• E4 (Paper Jam): เปิดฝาหน้าและถาดรับกระดาษด้านหลัง ค่อยๆ ดึงกระดาษที่ติดออกช้าๆ ด้วยสองมือ จากนั้นกดปุ่ม Resume (ลูกศร/กระดาษ)",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ตัวอักษร P กระพริบ / A กระพริบ",
+                        title = "การตั้งค่าครั้งแรก (Ink Priming & Alignment)",
+                        stepsThai = "• P กระพริบ: เครื่องรอเริ่มเติมหมึกเข้าสาย — กดปุ่ม Resume ค้าง 3 วินาที\n• A กระพริบ: เครื่องรอปรับแนวหัวพิมพ์ — วางแผ่นทดสอบที่พิมพ์ออกมาคว่ำลงบนกระจกสแกนมุมขวาหน้า แล้วกดปุ่ม Start Copy Black หรือ Color",
+                    ),
+                    HardwareGuideEntry(
+                        codeOrSignal = "ล้างหัวพิมพ์ผ่านแอป (PML)",
+                        title = "สั่งล้างหัวพิมพ์ปกติ / ขั้นลึกผ่าน USB",
+                        stepsThai = "แอป PrintMe ส่งคำสั่ง Embedded PML ล้างหัวพิมพ์ระดับ 1 (ปกติ) และระดับ 2 (ขั้นลึก) ผ่านสาย USB ได้โดยตรง พร้อมตัวจับเวลาพักหัวพิมพ์ 10 นาทีหลังล้างขั้นลึก",
                     ),
                 ),
             )

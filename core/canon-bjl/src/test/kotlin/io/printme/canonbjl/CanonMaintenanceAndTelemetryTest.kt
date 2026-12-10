@@ -861,4 +861,92 @@ class CanonMaintenanceAndTelemetryTest {
             }
         }
     }
+
+    @Test
+    fun hpInkTank315UsesHpPcl3GuiPmlGatesUnsupportedActionsAndProvidesGuide() {
+        val detected = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x1053,
+            deviceId = "MFG:HP;MDL:Ink Tank 310 series;CMD:PCL3GUI,PCL3,PJL;",
+        )
+        assertFalse(CanonMaintenance.isUnsupportedNcceModel(detected))
+
+        assertEquals(
+            MaintenanceProtocol.HP_PCL3GUI_PML,
+            CanonMaintenance.resolveProtocol(
+                profile = CanonModelProfile.HP_INK_TANK_315,
+                productId = 0x1053,
+                modelName = detected.modelName,
+                override = MaintenanceProtocol.BJL_CLASSIC,
+            ),
+        )
+
+        // Model-name regex fallback for hardware guide lookup even on generic profile
+        val guideByName = CanonMaintenance.guideFor(
+            profile = CanonModelProfile.MP287,
+            productId = 0,
+            modelName = "HP Ink Tank 315",
+        )
+        assertTrue(guideByName.familyTitle.contains("Ink Tank 315"))
+
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.STATUS_REFRESH, MaintenanceProtocol.HP_PCL3GUI_PML))
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_REGULAR, MaintenanceProtocol.HP_PCL3GUI_PML))
+        assertTrue(CanonMaintenance.isActionSupported(MaintenanceAction.CLEAN_DEEP, MaintenanceProtocol.HP_PCL3GUI_PML))
+        assertNull(CanonMaintenance.unsupportedActionReasonThai(MaintenanceAction.CLEAN_REGULAR, MaintenanceProtocol.HP_PCL3GUI_PML))
+
+        val statusPayload = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.STATUS_REFRESH,
+            resolvedProtocol = MaintenanceProtocol.HP_PCL3GUI_PML,
+        )
+        assertArrayEquals(HpPjlCommands.INFO_STATUS.toByteArray(Charsets.US_ASCII), statusPayload)
+
+        val cleanRegular = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_REGULAR,
+            resolvedProtocol = MaintenanceProtocol.HP_PCL3GUI_PML,
+        )
+        assertArrayEquals(
+            HpPcl3Gui2Commands.buildEmbeddedPmlCleanPayload(HpPcl3Gui2Commands.CLEAN_LEVEL_1),
+            cleanRegular,
+        )
+
+        val cleanDeep = CanonMaintenance.buildPayload(
+            action = MaintenanceAction.CLEAN_DEEP,
+            resolvedProtocol = MaintenanceProtocol.HP_PCL3GUI_PML,
+        )
+        assertArrayEquals(
+            HpPcl3Gui2Commands.buildEmbeddedPmlCleanPayload(HpPcl3Gui2Commands.CLEAN_LEVEL_2),
+            cleanDeep,
+        )
+
+        for (unsupported in listOf(
+            MaintenanceAction.NOZZLE_CHECK,
+            MaintenanceAction.ROLLER_CLEAN,
+            MaintenanceAction.BOTTOM_PLATE_CLEAN,
+            MaintenanceAction.QUIET_MODE_ON,
+            MaintenanceAction.QUIET_MODE_OFF,
+        )) {
+            assertFalse(CanonMaintenance.isActionSupported(unsupported, MaintenanceProtocol.HP_PCL3GUI_PML))
+            val reason = CanonMaintenance.unsupportedActionReasonThai(unsupported, MaintenanceProtocol.HP_PCL3GUI_PML)
+            assertNotNull(reason)
+            assertTrue(reason!!.contains("Ink Tank") || reason.contains("Resume") || reason.contains("Start Copy"))
+            try {
+                CanonMaintenance.buildPayload(action = unsupported, resolvedProtocol = MaintenanceProtocol.HP_PCL3GUI_PML)
+                fail("Expected IllegalArgumentException for $unsupported on HP_PCL3GUI_PML")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+
+        val guide = CanonMaintenance.guideFor(
+            profile = CanonModelProfile.HP_INK_TANK_315,
+            productId = 0x1053,
+            modelName = "HP Ink Tank 315",
+        )
+        assertTrue(guide.familyTitle.contains("Ink Tank 315"))
+        assertTrue(guide.inkNoteThai.contains("GT51"))
+        assertTrue(guide.inkNoteThai.contains("GT52"))
+        assertTrue(guide.entries.any { it.title.contains("Start Copy Color") || it.stepsThai.contains("Start Copy Color") || it.codeOrSignal.contains("Start Copy Color") })
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("E3") })
+        assertTrue(guide.entries.any { it.codeOrSignal.contains("E4") })
+    }
 }

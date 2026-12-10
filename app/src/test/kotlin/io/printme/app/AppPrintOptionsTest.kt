@@ -119,6 +119,13 @@ class AppPrintOptionsTest {
         assertFalse(capt.defaultSafeBottomMargin)
         assertFalse(capt.defaultReverseOrder)
 
+        val hp315 = CanonModelProfile.HP_INK_TANK_315
+        assertEquals(PrinterProtocolFamily.HP_PCL3GUI2, hp315.protocolFamily)
+        assertTrue(hp315.supportsColor)
+        assertFalse(hp315.supportsQuietMode)
+        assertTrue(hp315.defaultSafeBottomMargin)
+        assertFalse(hp315.defaultReverseOrder)
+
         val tonerBars = InkTelemetryFormatter.toBars(mapOf("TONER" to "ใกล้หมด"))
         assertEquals(1, tonerBars.size)
         assertEquals("โทนเนอร์ดำ (Toner)", tonerBars[0].labelThai)

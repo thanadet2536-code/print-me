@@ -536,4 +536,78 @@ class CanonModelDetectorTest {
         assertEquals("Epson", l120ByPid.manufacturer)
         assertTrue(l120ByPid.supportsEscpr)
     }
+
+    @Test
+    fun detectsHpInkTank315AndSiblingsWithoutMisroutingPcl5eOrM12a() {
+        val byPid = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x1053,
+            deviceId = "",
+        )
+        assertEquals(CanonModelProfile.HP_INK_TANK_315, byPid.profile)
+        assertEquals("HP", byPid.manufacturer)
+        assertEquals(PrinterProtocolFamily.HP_PCL3GUI2, byPid.profile.protocolFamily)
+        assertTrue(byPid.supportsHpPcl3Gui2)
+        assertFalse(byPid.supportsPcl5e)
+        assertFalse(byPid.supportsZjStream)
+        assertTrue(byPid.profile.supportsColor)
+        assertFalse(byPid.profile.supportsQuietMode)
+        assertTrue(byPid.profile.defaultSafeBottomMargin)
+
+        val real315 = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x1053,
+            deviceId = "MFG:HP;MDL:Ink Tank 310 series;CMD:PCL3GUI,PCL3,PJL,PCL,DW-PCL,DESKJET,MLC,DOT4,DYN;CLS:PRINTER;SERN:TH12345678;",
+        )
+        assertEquals(CanonModelProfile.HP_INK_TANK_315, real315.profile)
+        assertTrue(real315.supportsHpPcl3Gui2)
+        assertFalse(real315.supportsPcl5e)
+        assertEquals("Ink Tank 310 series", real315.modelName)
+        assertEquals("TH12345678", real315.serial)
+
+        for (mdlName in listOf(
+            "HP Ink Tank 315",
+            "HP Ink Tank Wireless 415",
+            "HP Ink Tank 115",
+            "HP Smart Tank 515",
+            "DeskJet GT 5810",
+            "DeskJet GT 5820 All-in-One",
+        )) {
+            val byMdl = CanonModelDetector.detect(
+                vendorId = CanonModelDetector.HP_VENDOR_ID,
+                productId = 0x9999,
+                deviceId = "MFG:HP;MDL:$mdlName;CLS:PRINTER;",
+            )
+            assertEquals("Expected HP_INK_TANK_315 for $mdlName", CanonModelProfile.HP_INK_TANK_315, byMdl.profile)
+            assertTrue(byMdl.supportsHpPcl3Gui2)
+        }
+
+        val byCmdOnly = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x9998,
+            deviceId = "MFG:HP;MDL:Generic Tank Printer;CMD:PCL3GUI,PJL,PCL;CLS:PRINTER;",
+        )
+        assertEquals(CanonModelProfile.HP_INK_TANK_315, byCmdOnly.profile)
+        assertTrue(byCmdOnly.supportsHpPcl3Gui2)
+        assertFalse(byCmdOnly.supportsPcl5e)
+
+        // Ensure PCL5e Laser and M12a ZjStream still resolve properly and do not misroute to HP_INK_TANK_315
+        val pcl5eHp = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x9997,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet 1020;CMD:PCL5E,PJL;",
+        )
+        assertEquals(CanonModelProfile.PCL5E_LASER, pcl5eHp.profile)
+        assertTrue(pcl5eHp.supportsPcl5e)
+        assertFalse(pcl5eHp.supportsHpPcl3Gui2)
+
+        val m12a = CanonModelDetector.detect(
+            vendorId = CanonModelDetector.HP_VENDOR_ID,
+            productId = 0x942A,
+            deviceId = "MFG:Hewlett-Packard;MDL:HP LaserJet Professional M12a;CMD:ZJS,PJL;",
+        )
+        assertEquals(CanonModelProfile.HP_LASERJET_PRO_M12A, m12a.profile)
+        assertTrue(m12a.supportsZjStream)
+        assertFalse(m12a.supportsHpPcl3Gui2)
+    }
 }

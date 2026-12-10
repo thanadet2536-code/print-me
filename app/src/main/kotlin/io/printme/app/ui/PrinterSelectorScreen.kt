@@ -371,6 +371,7 @@ private fun UsbEmptyStateCard(onRefreshUsb: () -> Unit) {
                 ) {
                     listOf(
                         "Canon MP287, G2000–G3010, G2020/G3020/TS3400, LBP2900/3000/6000",
+                        "HP Ink Tank 315 / 310 / 415 / 115 & Smart Tank 500 / 510",
                         "Brother InkTank DCP-T500W/T300/T420W/T520W และ Brother Laser",
                         "Epson EcoTank L120–L5290",
                         "Fuji Xerox, HP Laser, Samsung และเครื่องที่รองรับ PCL 5e",

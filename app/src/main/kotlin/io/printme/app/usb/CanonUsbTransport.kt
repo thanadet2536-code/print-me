@@ -21,6 +21,7 @@ import io.printme.canonbjl.CaptPackets
 import io.printme.canonbjl.DetectedPrinterInfo
 import io.printme.canonbjl.EpsonRemoteCommands
 import io.printme.canonbjl.EpsonStatusFeed
+import io.printme.canonbjl.HpPcl3Gui2Commands
 import io.printme.canonbjl.HpPjlCommands
 import io.printme.canonbjl.HpPjlStatusFeed
 import io.printme.canonbjl.IvecCommands
@@ -110,6 +111,7 @@ class CanonUsbTransport private constructor(
 
     private val isPjlFamily: Boolean
         get() = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2 ||
+            protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2 ||
             protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER ||
             protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_PWG ||
             protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_BRJPC ||
@@ -120,6 +122,7 @@ class CanonUsbTransport private constructor(
     private val hpPjlFeed = HpPjlStatusFeed(
         tonerLabel = when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> "HP 79A (CF279A)"
+            PrinterProtocolFamily.HP_PCL3GUI2 -> "HP GT51 / GT53 + GT52 (CMYK)"
             PrinterProtocolFamily.BROTHER_BRLASER -> "CT202137 / TN-1000 / TN-2360"
             PrinterProtocolFamily.BROTHER_INKTANK_PWG,
             PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
@@ -153,6 +156,7 @@ class CanonUsbTransport private constructor(
     private fun feedStatus(buf: ByteArray, length: Int): List<CanonPrinterStatus> =
         when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+            PrinterProtocolFamily.HP_PCL3GUI2,
             PrinterProtocolFamily.BROTHER_BRLASER,
             PrinterProtocolFamily.BROTHER_INKTANK_PWG,
             PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
@@ -237,6 +241,7 @@ class CanonUsbTransport private constructor(
     fun requestStatus() {
         val bytes = when (protocolFamily) {
             PrinterProtocolFamily.HP_ZJSTREAM_Z2,
+            PrinterProtocolFamily.HP_PCL3GUI2,
             PrinterProtocolFamily.BROTHER_BRLASER,
             PrinterProtocolFamily.BROTHER_INKTANK_PWG,
             PrinterProtocolFamily.BROTHER_INKTANK_BRJPC,
@@ -657,6 +662,7 @@ class CanonUsbTransport private constructor(
                 PrinterProtocolFamily.SAMSUNG_QPDL,
                 PrinterProtocolFamily.GENERIC_PCL5E,
                 -> HpPjlCommands.END_JOB.toByteArray(Charsets.US_ASCII)
+                PrinterProtocolFamily.HP_PCL3GUI2 -> HpPcl3Gui2Commands.CANCEL_FLUSH
                 PrinterProtocolFamily.EPSON_ESCPR -> EpsonRemoteCommands.CANCEL_RESET
                 PrinterProtocolFamily.CANON_BJRASTER3 -> IvecCommands.cancelJob().toByteArray(Charsets.US_ASCII)
                 PrinterProtocolFamily.CANON_IVEC_PWG -> IvecCommands.cancelJob(jobId = "00000002").toByteArray(Charsets.US_ASCII)

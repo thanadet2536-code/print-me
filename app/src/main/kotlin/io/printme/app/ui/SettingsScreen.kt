@@ -556,6 +556,7 @@ private fun DefaultPrintSettings(
     val protocolFamily = activePrinter?.effectiveProfile?.protocolFamily
     val isEpsonEscpr = protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
     val isHpZjStream = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+    val isHpPcl3Gui2 = protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -625,6 +626,7 @@ private fun DefaultPrintSettings(
                                 when {
                                     !supportsColor -> "ประหยัดผงหมึก (EconoMode)"
                                     isEpsonEscpr -> "มาตรฐาน (360 DPI)"
+                                    isHpPcl3Gui2 -> "ปกติ (Normal 600 DPI)"
                                     else -> "เร็ว 300 DPI"
                                 },
                             )
@@ -642,6 +644,7 @@ private fun DefaultPrintSettings(
                                 when {
                                     !supportsColor -> if (isHpZjStream) "คมชัด (FastRes 1200)" else "คมชัด (600 DPI)"
                                     isEpsonEscpr -> "ละเอียดสูง (High Quality)"
+                                    isHpPcl3Gui2 -> "ละเอียดสูง (Best 600 DPI)"
                                     else -> "คมชัด 600 DPI"
                                 },
                             )
@@ -900,6 +903,7 @@ private fun protocolSubtitle(family: PrinterProtocolFamily): String = when (fami
     PrinterProtocolFamily.CANON_BJRASTER3 -> "Canon BJRaster3"
     PrinterProtocolFamily.CANON_IVEC_PWG -> "PWG-over-IVEC"
     PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> "HP ZjStream"
+    PrinterProtocolFamily.HP_PCL3GUI2 -> "HP PCL3GUI2 (Ink Tank 315 / Smart Tank)"
     PrinterProtocolFamily.EPSON_ESCPR -> "Epson ESC/P-R"
     PrinterProtocolFamily.BROTHER_BRLASER -> "brlaser 1030m"
     PrinterProtocolFamily.BROTHER_INKTANK_BRJPC -> "Brother InkTank BRJPC (T500W/T300)"

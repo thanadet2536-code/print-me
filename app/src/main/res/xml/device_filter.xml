@@ -21,6 +21,16 @@
     <usb-device vendor-id="1008" product-id="59690" />
     <usb-device vendor-id="1008" product-id="59946" />
     <usb-device vendor-id="1008" product-id="61994" />
+    <!-- PCL3GUI2 InkTank: Ink Tank 310/315/319 (4179), 410/415 (4947), 110/115 (5203), Smart Tank 510/515 (6484), 610 (6996), 530 (10836), 500 (11092), DeskJet GT 5810 (60689), 5820 (60945) -->
+    <usb-device vendor-id="1008" product-id="4179" />
+    <usb-device vendor-id="1008" product-id="4947" />
+    <usb-device vendor-id="1008" product-id="5203" />
+    <usb-device vendor-id="1008" product-id="6484" />
+    <usb-device vendor-id="1008" product-id="6996" />
+    <usb-device vendor-id="1008" product-id="10836" />
+    <usb-device vendor-id="1008" product-id="11092" />
+    <usb-device vendor-id="1008" product-id="60689" />
+    <usb-device vendor-id="1008" product-id="60945" />
     <!-- Samsung Laser specific PIDs (0x04E8 = 1256; never bare vendor-id) -->
     <!-- ML-1660 (13057), ML-1670 (13068), ML-1865 (13071), ML-2165 (13089), SCX-3405 (13391), M2020/M2070 (13417) -->
     <usb-device vendor-id="1256" product-id="13057" />

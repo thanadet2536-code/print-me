@@ -326,6 +326,26 @@ enum class CanonModelProfile(
         protocolFamily = PrinterProtocolFamily.CANON_CAPT,
         supportsColor = false,
         supportsQuietMode = false,
+    ),
+    HP_INK_TANK_315(
+        id = "hp_ink_tank_315",
+        displayName = "HP Ink Tank 315 / 310 / 415 / 115 & Smart Tank",
+        shortDescription = "HP Ink Tank 310 / 315 / 319 / 410 / 415 / 419 / 115 / Smart Tank 500 / 510 / 515 / 530 / 610 / DeskJet GT 5810 / 5820 (PCL3GUI2 สี/ขาวดำ)",
+        escTSlotCount = 0,
+        escTSlotOrder = "",
+        escTMonoOnlyKSlot = false,
+        escPSizeLen = 0,
+        escPLastByte = 0x00,
+        escLLen = 0,
+        hasEscT = false,
+        hasEscV = false,
+        hasEscWFirstPage = false,
+        bjlControlCommand = null,
+        defaultSafeBottomMargin = true,
+        protocolFamily = PrinterProtocolFamily.HP_PCL3GUI2,
+        supportsColor = true,
+        supportsQuietMode = false,
+        defaultReverseOrder = false,
     );
 
     fun escTHeaderBytes(mode: PrintMode): ByteArray {
@@ -392,6 +412,7 @@ data class DetectedPrinterInfo(
     val supportsCanonIvecPwg: Boolean = false,
     val supportsBrotherInkjet: Boolean = false,
     val supportsCanonCapt: Boolean = false,
+    val supportsHpPcl3Gui2: Boolean = false,
     val isUnsupportedUfriiModel: Boolean = false,
 )
 
@@ -413,6 +434,7 @@ object CanonModelDetector {
         0x0465, 0x0466, 0x0467, 0x0468, 0x0469, 0x046A, 0x046B, 0x046C, 0x046D,
         0x04D3, 0x04D4, 0x04D5, 0x04D6, 0x04D7, 0x04D8,
     )
+    val HP_PCL3GUI2_INKTANK_PIDS = setOf(0x1053, 0x1353, 0x1453, 0x1954, 0x1B54, 0x2A54, 0x2B54, 0xED11, 0xEE11)
     val HP_ZJSTREAM_PRO_PIDS = setOf(0x942A, 0x952A, 0x002A, 0x032A, 0x2B17, 0x022A)
     val HP_QPDL_107_PIDS = setOf(0xE82A, 0xE92A, 0xEA2A, 0xEB2A, 0xEC2A, 0xF22A)
     val HP_PCL5E_PIDS = setOf(0x1D17, 0x2C17, 0x5C17)
@@ -485,6 +507,12 @@ object CanonModelDetector {
             it.equals("QPDL", ignoreCase = true) ||
                 it.equals("SPL", ignoreCase = true)
         } || cid.contains("QPDL", ignoreCase = true) || cid.contains("SPL", ignoreCase = true)
+        val hasPcl3Gui = cmds.any {
+            val c = it.replace(" ", "")
+            c.equals("PCL3GUI", ignoreCase = true) ||
+                c.equals("PCL3GUI2", ignoreCase = true) ||
+                c.equals("DW-PCL", ignoreCase = true)
+        } || cid.contains("PCL3GUI", ignoreCase = true)
         val hasPcl5e = cmds.any {
             val c = it.replace(" ", "")
             c.equals("PCL5", ignoreCase = true) ||
@@ -543,7 +571,9 @@ object CanonModelDetector {
                     CanonModelProfile.BROTHER_INKTANK_T420W to "Device ID (Brother InkTank PWG)"
                 hasHbp && !isBrotherInkTank && (isBrotherVendor || (!isCanonVendor && !isEpsonVendor && !isHpVendor)) ->
                     CanonModelProfile.BROTHER_LASER to "Device ID (CMD:HBP)"
-                hasPcl5e && !isBrotherInkTank && !isCanonVendor && !isEpsonVendor ->
+                isHpVendor && hasPcl3Gui ->
+                    CanonModelProfile.HP_INK_TANK_315 to "Device ID (CMD:PCL3GUI)"
+                hasPcl5e && !hasPcl3Gui && !isBrotherInkTank && !isCanonVendor && !isEpsonVendor ->
                     CanonModelProfile.PCL5E_LASER to "Device ID (CMD:PCL5e)"
                 hasEscpr && isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "Device ID (CMD:ESCPR)"
                 isEpsonVendor -> CanonModelProfile.EPSON_ECOTANK_L3210 to "USB VID 0x04B8 (Epson ESC/P-R)"
@@ -558,6 +588,7 @@ object CanonModelDetector {
         val isCanonProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_BJRASTER3
         val isCanonIvecPwgProtocol = profile.protocolFamily == PrinterProtocolFamily.CANON_IVEC_PWG
         val isHpProtocol = profile.protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+        val isHpPcl3Gui2Protocol = profile.protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2
         val isEpsonProtocol = profile.protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
         val isBrLaserProtocol = profile.protocolFamily == PrinterProtocolFamily.BROTHER_BRLASER
         val isBrotherInkjetProtocol = profile.protocolFamily == PrinterProtocolFamily.BROTHER_INKTANK_PWG ||
@@ -580,7 +611,7 @@ object CanonModelDetector {
                     isSamsungVendor -> "Samsung"
                     isKyoceraVendor -> "Kyocera"
                     isRicohVendor -> "Ricoh"
-                    isHpVendor || isHpProtocol -> "HP"
+                    isHpVendor || isHpProtocol || isHpPcl3Gui2Protocol -> "HP"
                     isEpsonVendor || isEpsonProtocol -> "Epson"
                     isQpdlProtocol -> "HP / Samsung"
                     isPcl5eProtocol -> "PCL 5e Laser"
@@ -598,10 +629,11 @@ object CanonModelDetector {
             supportsEscpr = isEpsonProtocol || hasEscpr,
             supportsBrLaser = isBrLaserProtocol || (hasHbp && !isBrotherInkTank),
             supportsQpdl = isQpdlProtocol || hasQpdl,
-            supportsPcl5e = isPcl5eProtocol || (hasPcl5e && !isBrotherInkTank),
+            supportsPcl5e = isPcl5eProtocol || (hasPcl5e && !hasPcl3Gui && !isBrotherInkTank),
             supportsCanonIvecPwg = isCanonIvecPwgProtocol,
             supportsBrotherInkjet = isBrotherInkjetProtocol,
             supportsCanonCapt = isCaptProtocol || (hasCapt && !isUnsupportedUfriiModel),
+            supportsHpPcl3Gui2 = isHpPcl3Gui2Protocol || (isHpVendor && hasPcl3Gui),
             isUnsupportedUfriiModel = isUnsupportedUfriiModel,
         )
     }
@@ -622,6 +654,7 @@ object CanonModelDetector {
 
     private fun matchByPid(vendorId: Int, pid: Int): CanonModelProfile? = when {
         vendorId == HP_VENDOR_ID -> when (pid) {
+            in HP_PCL3GUI2_INKTANK_PIDS -> CanonModelProfile.HP_INK_TANK_315
             in HP_ZJSTREAM_PRO_PIDS -> CanonModelProfile.HP_LASERJET_PRO_M12A
             in HP_QPDL_107_PIDS -> CanonModelProfile.HP_LASER_107A_SAMSUNG_SPL
             in HP_PCL5E_PIDS -> CanonModelProfile.PCL5E_LASER
@@ -672,6 +705,13 @@ object CanonModelDetector {
     ): CanonModelProfile? {
         val m = mdl.uppercase()
         if (m.isBlank()) return null
+
+        // HP Ink Tank / Smart Tank / DeskJet GT (PCL3GUI2) BEFORE laser checks
+        if (Regex("""\b(?:INK\s*TANK(?:\s*WIRELESS)?\s*(?:11\d|31\d|41\d)|SMART\s*TANK(?:\s*(?:PLUS|WIRELESS))?\s*(?:35\d|45\d|50\d|51\d|53\d|55\d|57\d|61\d)|DESKJET\s*GT\s*58[12]\d)\b""").containsMatchIn(m) ||
+            (isHpVendor && Regex("""\b(?:INK\s*TANK|SMART\s*TANK)\b""").containsMatchIn(m))
+        ) {
+            return CanonModelProfile.HP_INK_TANK_315
+        }
 
         // Keep HP ZjStream FIRST before HP 107a / PCL 5e
         if (Regex("""LASERJET.*(?:M12[AW]?|P1102W?|P1566|P1606DN)""").containsMatchIn(m) ||

@@ -12,6 +12,7 @@ enum class PrinterProtocolFamily {
     SAMSUNG_QPDL,
     GENERIC_PCL5E,
     CANON_CAPT,
+    HP_PCL3GUI2,
 }
 
 interface PageRasterEncoder {

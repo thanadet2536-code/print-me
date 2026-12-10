@@ -561,6 +561,16 @@ class PrintMeService : PrintService() {
                         )
                         .setMinMargins(PrintAttributes.Margins(118, 118, 118, 118))
                 }
+                profile.protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2 -> {
+                    capsBuilder
+                        .addResolution(PrintAttributes.Resolution("300", "ปกติ (Normal 600 DPI)", 600, 600), false)
+                        .addResolution(PrintAttributes.Resolution("600", "ละเอียดสูง (Best 600 DPI)", 600, 600), true)
+                        .setColorModes(
+                            PrintAttributes.COLOR_MODE_COLOR or PrintAttributes.COLOR_MODE_MONOCHROME,
+                            PrintAttributes.COLOR_MODE_COLOR,
+                        )
+                        .setMinMargins(PrintAttributes.Margins(117, 117, 117, 570))
+                }
                 else -> {
                     capsBuilder
                         .addResolution(PrintAttributes.Resolution("300", "300 DPI (เร็ว)", 300, 300), false)

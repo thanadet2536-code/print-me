@@ -1015,6 +1015,7 @@ private fun PrintSettingsSheetContent(
             val protocolFamily = activePrinter?.effectiveProfile?.protocolFamily
             val isEpsonEscpr = protocolFamily == PrinterProtocolFamily.EPSON_ESCPR
             val isHpZjStream = protocolFamily == PrinterProtocolFamily.HP_ZJSTREAM_Z2
+            val isHpPcl3Gui2 = protocolFamily == PrinterProtocolFamily.HP_PCL3GUI2
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("คุณภาพ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1030,6 +1031,7 @@ private fun PrintSettingsSheetContent(
                                 when {
                                     !supportsColor -> "ประหยัดผงหมึก (EconoMode)"
                                     isEpsonEscpr -> "มาตรฐาน (360 DPI)"
+                                    isHpPcl3Gui2 -> "ปกติ (Normal 600 DPI)"
                                     else -> "เร็ว 300 DPI"
                                 },
                             )
@@ -1047,6 +1049,7 @@ private fun PrintSettingsSheetContent(
                                 when {
                                     !supportsColor -> if (isHpZjStream) "คมชัด (FastRes 1200)" else "คมชัด (600 DPI)"
                                     isEpsonEscpr -> "ละเอียดสูง (High Quality)"
+                                    isHpPcl3Gui2 -> "ละเอียดสูง (Best 600 DPI)"
                                     else -> "คมชัด 600 DPI"
                                 },
                             )

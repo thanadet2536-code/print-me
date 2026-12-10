@@ -25,6 +25,7 @@ import io.printme.canonbjl.CanonIvecPwgEncoder
 import io.printme.canonbjl.CanonModelProfile
 import io.printme.canonbjl.CaptPacketChannel
 import io.printme.canonbjl.EpsonEscprEncoder
+import io.printme.canonbjl.HpPcl3Gui2Encoder
 import io.printme.canonbjl.HpZjStreamEncoder
 import io.printme.canonbjl.LayoutMode
 import io.printme.canonbjl.PageRangeParser
@@ -271,6 +272,11 @@ object DocumentPrintPipeline {
         captVariant: CanonCaptModelVariant = CanonCaptModelVariant.LBP2900,
     ): PageRasterEncoder = when (profile.protocolFamily) {
         PrinterProtocolFamily.HP_ZJSTREAM_Z2 -> HpZjStreamEncoder(
+            out = out,
+            paperSize = options.paperSize,
+            printMode = options.printMode,
+        )
+        PrinterProtocolFamily.HP_PCL3GUI2 -> HpPcl3Gui2Encoder(
             out = out,
             paperSize = options.paperSize,
             printMode = options.printMode,
